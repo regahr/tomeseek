@@ -1,0 +1,80 @@
+namespace tome_store
+
+/// The file beside a pack that says what the pack is.
+@derive(std.Json)
+struct Manifest {
+    pub source: str
+    pub date: str
+    pub lines: u64
+    pub sha256: str
+}
+
+/// One line of the pack. A field that is not there has its empty value.
+@derive(std.Json)
+struct PackRec {
+    pub key: str
+    pub work: str = ""
+    pub title: str
+    pub subtitle: str = ""
+    pub writer: str = ""
+    pub year: u64 = 0
+    pub edition: str = ""
+    pub lang: str = ""
+    pub pages: u64 = 0
+    pub isbn: Vec<str> = []
+    pub years: Vec<u64> = []
+    pub toc: Vec<tome_core.Entry> = []
+}
+
+priv const CHUNK: u64 = 65_536
+priv const STEP: u64 = 1_048_576
+/// The longest line that a pack can have.
+priv const LINE_MOST: u64 = 8_388_608
+
+priv fn hex(sum: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in sum { out.push_hex(b.to_u64(), 2, std.enc.Case.Lower) }
+    out.to_str() ?? ""
+}
+
+/// `<pack without .jsonl.gz>.manifest.json`, or `manifest.json` in the folder of the pack.
+fn read_manifest(pack: str) -> Manifest needs { std.sys.Fs } fails { LoadError } {
+    let base: str = if pack.ends_with(".jsonl.gz") { pack[0..pack.len() - 9].clone() } else { pack.clone() }
+    let own = "$base.manifest.json"
+    let path: str = if std.sys.Fs.exists(own) ?? false { own.clone() } else {
+        let dir: str = std.path.parent(pack) ?? "."
+        if dir.len() == 0 { "manifest.json" } else { "$dir/manifest.json" }
+    }
+    let missing = path.clone()
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail .NoManifest { path: missing.clone() },
+        std.Malformed { .. } => fail .NoManifest { path: missing.clone() },
+    }
+    try { std.json.decode<Manifest>(text)? } catch { _ => fail .NoManifest { path: missing.clone() } }
+}
+
+/// Reads one block of the file at `at` into `into`, which is emptied first.
+fn read_block(fd: std.os.Fd, at: u64, mut into: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { LoadError } {
+    into.clear()
+    try { std.sys.Fs.read_at(fd, at, CHUNK, mut into)? } catch { std.sys.IoError { .. } => fail .BadPack }
+}
+
+/// The SHA-256 of a file as hex text.
+fn file_hash(path: str) -> str needs { std.sys.Fs } fails { LoadError } {
+    let missing = path.clone()
+    let fd: std.os.Fd = try { std.sys.Fs.open(path, std.sys.OpenHow.Read)? } catch {
+        std.sys.IoError { .. } => fail .NoPack { path: missing.clone() },
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let h = std.crypto.Sha256.new()
+    let block = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while true {
+        let n = read_block(fd, at, mut block)?
+        if n == 0 { break }
+        h.update(block.view_of())
+        at += n
+    }
+    let sum = h.finish()
+    hex(sum)
+}

@@ -1,0 +1,318 @@
+namespace tome_store
+
+pub struct Found {
+    pub title: str
+    pub subtitle: str
+    pub writer: str
+    pub year: u64
+    pub edition: str
+    pub same_title: bool
+    pub newer_years: Vec<u64>
+    pub missing_words: Vec<str>
+    pub source: str
+    pub address: str
+    pub how: str
+    pub seen_on: str
+    pub origin: str
+    /// One saved line for each line, and one mark letter for each.
+    pub text: str
+    pub marks: str
+}
+
+pub struct Choice {
+    pub title: str
+    pub writer: str
+    pub year: u64
+}
+
+pub enum Answer {
+    List(Found),
+    Choices { books: Vec<Choice>, more: bool },
+    NotAList,
+    NotFound,
+}
+
+/// `Moved`: a load put a new file in the place of the open one. A new open reads it.
+pub enum CatalogueError { Missing, Damaged, Moved }
+
+// Each read has a limit, thus no loop sees the full catalogue.
+priv const KEY_ROWS: u64 = 200
+priv const WRITER_ROWS: u64 = 2000
+priv const SURNAMES_MOST: u64 = 5
+priv const CHOICES_MOST: u64 = 10
+
+priv const COLUMNS: str = "id,number,work,title,writer,year,lang,k_full,k_main,marks,text,subtitle,edition,years,source,address,how,seen_on,origin"
+
+/// The rows that were read, as two lists with the same places.
+priv struct Rows {
+    recs: Vec<tome_core.Rec> = []
+    found: Vec<Found> = []
+    ids: Set<i64>
+}
+
+priv fn open(home: str) -> bsqlite.Database needs { std.sys.Fs } fails { CatalogueError } {
+    let path = "$home/catalogue.db"
+    if !(std.sys.Fs.exists(path) ?? false) { fail .Missing }
+    try { bsqlite.Database.open(path)? } catch { e => fail read_error(e) }
+}
+
+// The library examines at each read that the path still names the open file, and answers
+// `Busy` when a load renamed a new file over it.
+priv fn read_error(e: bsqlite.Error) -> CatalogueError {
+    if e is .Busy { .Moved } else { .Damaged }
+}
+
+priv fn query(mut db: bsqlite.Database, sql: str, params: [bsqlite.OwnedVal]) -> bsqlite.RowSet needs { std.sys.Fs } fails { CatalogueError } {
+    try { db.query_params(sql, params)? } catch { e => fail read_error(e) }
+}
+
+priv fn cell_text(rows: bsqlite.RowSet, r: u64, c: u64) -> str {
+    if rows.cell(r, c) is .Some(v) { if v.as_str() is .Some(s) { return s.clone() } }
+    ""
+}
+
+priv fn cell_number(rows: bsqlite.RowSet, r: u64, c: u64) -> u64 {
+    if rows.cell(r, c) is .Some(v) { if v.as_i64() is .Some(n) { if n > 0 { return n.to_u64() } } }
+    0
+}
+
+/// True when the list has part lines or numbers.
+priv fn has_parts(text: str, marks: str) -> bool {
+    if marks.contains("p") { return true }
+    for line in text.split("\n") {
+        if line.contains("\t") {
+            let label = tome_core.cut(line).label
+            let words = label.split(" ")
+            if words.len() > 0 && tome_core.is_digits(words[words.len() - 1]) { return true }
+        }
+    }
+    false
+}
+
+/// Adds the rows of a `COLUMNS` query that are not there yet.
+priv fn take(mut out: Rows, rows: bsqlite.RowSet) {
+    for r in 0..rows.len() {
+        let id = cell_number(rows, r, 0).to_i64()
+        if !out.ids.insert(id) { continue }
+        let title = cell_text(rows, r, 3)
+        let writer = cell_text(rows, r, 4)
+        let year = cell_number(rows, r, 5)
+        let marks = cell_text(rows, r, 9)
+        let text = cell_text(rows, r, 10)
+        out.recs.push(tome_core.Rec {
+            number: cell_number(rows, r, 1), work: cell_text(rows, r, 2), title: title.clone(), writer: writer.clone(), year,
+            lang: cell_text(rows, r, 6), k_full: cell_text(rows, r, 7), k_main: cell_text(rows, r, 8), has_parts: has_parts(text, marks),
+        })
+        let newer: Vec<u64> = []
+        if year > 0 {
+            for y in cell_text(rows, r, 13).split(",") {
+                let n = std.num.parse_u64(y) ?? 0
+                if n > year { newer.push(n) }
+            }
+        }
+        out.found.push(Found {
+            title, subtitle: cell_text(rows, r, 11), writer, year, edition: cell_text(rows, r, 12), same_title: true,
+            newer_years: newer, missing_words: [], source: cell_text(rows, r, 14), address: cell_text(rows, r, 15),
+            how: cell_text(rows, r, 16), seen_on: cell_text(rows, r, 17), origin: cell_text(rows, r, 18), text, marks,
+        })
+    }
+}
+
+/// Reads the records with the ids of `ids` (`KEY_ROWS` at most) in one query.
+priv fn take_ids(mut db: bsqlite.Database, mut out: Rows, ids: [u64]) needs { std.sys.Fs } fails { CatalogueError } {
+    if ids.len() == 0 { return }
+    let marks = ""
+    let params: Vec<bsqlite.OwnedVal> = []
+    for id in ids {
+        if marks.len() > 0 { marks.push(",") }
+        marks.push("?")
+        params.push(bsqlite.OwnedVal.Int(id.to_i64()))
+    }
+    let rows = query(mut db, "SELECT $COLUMNS FROM doc WHERE id IN ($marks) ORDER BY id", params)?
+    take(mut out, rows)
+}
+
+priv fn copy_found(f: Found) -> Found {
+    Found {
+        title: f.title.clone(), subtitle: f.subtitle.clone(), writer: f.writer.clone(), year: f.year, edition: f.edition.clone(),
+        same_title: f.same_title, newer_years: f.newer_years.clone(), missing_words: f.missing_words.clone(), source: f.source.clone(),
+        address: f.address.clone(), how: f.how.clone(), seen_on: f.seen_on.clone(), origin: f.origin.clone(), text: f.text.clone(), marks: f.marks.clone(),
+    }
+}
+
+/// True when a refused record with this main title has a writer that fits.
+priv fn refused_title(mut db: bsqlite.Database, ask: tome_core.Ask) -> bool needs { std.sys.Fs } fails { CatalogueError } {
+    let main = tome_core.main_key(ask.title)
+    let rows = query(mut db, "SELECT writer FROM refused WHERE k_main = ?1 LIMIT $KEY_ROWS", [bsqlite.OwnedVal.text(main)])?
+    let asked = tome_core.surnames(ask.writer)
+    for r in 0..rows.len() {
+        if ask.writer.len() == 0 { return true }
+        let have = Set.new<str>()
+        for w in tome_core.name_words(cell_text(rows, r, 0)) { let _ = have.insert(w.clone()) }
+        for s in asked { if have.contains(s) { return true } }
+    }
+    false
+}
+
+// A load takes minutes, thus one look-up does not meet two renames.
+priv const ATTEMPTS: u64 = 3
+
+/// Look-up by title, with or without a writer.
+pub fn by_title(home: str, ask: tome_core.Ask) -> Answer needs { std.sys.Fs } fails { CatalogueError } {
+    for _ in 1..ATTEMPTS {
+        match (try title_once(home, ask)) {
+            .Ok(a) => return a,
+            .Err(e) => if !(e is .Moved) { fail e },
+        }
+    }
+    title_once(home, ask)?
+}
+
+priv fn title_once(home: str, ask: tome_core.Ask) -> Answer needs { std.sys.Fs } fails { CatalogueError } {
+    let db = open(home)?
+    defer bsqlite.Database.close(move db)
+    title_in(mut db, ask)?
+}
+
+/// One look-up by title in an open catalogue.
+priv fn title_in(mut db: bsqlite.Database, ask: tome_core.Ask) -> Answer needs { std.sys.Fs } fails { CatalogueError } {
+    let full = tome_core.key(ask.title)
+    let main = tome_core.main_key(ask.title)
+    let all = Rows { ids: Set.new<i64>() }
+    let by_main = query(mut db, "SELECT $COLUMNS FROM doc WHERE k_main = ?1 ORDER BY id LIMIT $KEY_ROWS", [bsqlite.OwnedVal.text(main)])?
+    take(mut all, by_main)
+    let by_full = query(mut db, "SELECT $COLUMNS FROM doc WHERE k_full = ?1 ORDER BY id LIMIT $KEY_ROWS", [bsqlite.OwnedVal.text(full.clone())])?
+    take(mut all, by_full)
+
+    // A near title is found through the words of the typed writer.
+    if ask.writer.len() > 0 {
+        let near: Vec<u64> = []
+        let surnames = tome_core.surnames(ask.writer)
+        for i in 0..std.num.min(surnames.len(), SURNAMES_MOST) {
+            let rows = query(mut db, "SELECT doc, k_main FROM by_writer WHERE w = ?1 ORDER BY doc LIMIT $WRITER_ROWS", [bsqlite.OwnedVal.text(surnames[i].clone())])?
+            for r in 0..rows.len() {
+                if near.len() >= KEY_ROWS { break }
+                let id = cell_number(rows, r, 0)
+                if !all.ids.contains(id.to_i64()) && tome_core.near_title(full, cell_text(rows, r, 1)) { near.push(id) }
+            }
+        }
+        take_ids(mut db, mut all, near.view_of())?
+    }
+
+    // Which of them fit, and are any of them of the same title?
+    let fits: Vec<u64> = []
+    let same: Vec<u64> = []
+    for i in 0..all.recs.len() {
+        match tome_core.level(ask, all.recs[i]) {
+            .Same => { fits.push(i); same.push(i) },
+            .Near => fits.push(i),
+            .No => (),
+        }
+    }
+    if fits.len() == 0 {
+        return if refused_title(mut db, ask)? { .NotAList } else { .NotFound }
+    }
+    let kept: Vec<tome_core.Rec> = []
+    let places: Vec<u64> = []
+    for i in if same.len() > 0 { same.view_of() } else { fits.view_of() } {
+        places.push(i)
+        let r = all.recs[i]
+        kept.push(tome_core.Rec { number: r.number, work: r.work.clone(), title: r.title.clone(), writer: r.writer.clone(), year: r.year, lang: r.lang.clone(), k_full: r.k_full.clone(), k_main: r.k_main.clone(), has_parts: r.has_parts })
+    }
+
+    let groups = tome_core.books(kept.view_of())
+    // Without a typed writer the tool does not guess between books.
+    if ask.writer.len() == 0 && groups.len() > 1 {
+        let choices: Vec<Choice> = []
+        for g in 0..std.num.min(groups.len(), CHOICES_MOST) {
+            let w = tome_core.best(ask, kept.view_of(), groups[g].view_of())
+            choices.push(Choice { title: kept[w].title.clone(), writer: kept[w].writer.clone(), year: kept[w].year })
+        }
+        return .Choices { books: choices, more: groups.len() > CHOICES_MOST }
+    }
+    let every: Vec<u64> = []
+    for i in 0..kept.len() { every.push(i) }
+    let winner = tome_core.best(ask, kept.view_of(), every.view_of())
+    let found = copy_found(all.found[places[winner]])
+    found.same_title = tome_core.level(ask, kept[winner]) == .Same
+    if !found.same_title { found.missing_words = tome_core.missing_words(ask, kept[winner]) }
+    .List(move found)
+}
+
+/// Look-up of one edition. `isbn` has 13 digits.
+pub fn by_isbn(home: str, isbn: str) -> Answer needs { std.sys.Fs } fails { CatalogueError } {
+    for _ in 1..ATTEMPTS {
+        match (try isbn_once(home, isbn)) {
+            .Ok(a) => return a,
+            .Err(e) => if !(e is .Moved) { fail e },
+        }
+    }
+    isbn_once(home, isbn)?
+}
+
+priv fn isbn_once(home: str, isbn: str) -> Answer needs { std.sys.Fs } fails { CatalogueError } {
+    let db = open(home)?
+    defer bsqlite.Database.close(move db)
+    let hits = query(mut db, "SELECT doc FROM isbn WHERE n = ?1 ORDER BY doc LIMIT $KEY_ROWS", [bsqlite.OwnedVal.text(isbn)])?
+    let ids: Vec<u64> = []
+    for r in 0..hits.len() { ids.push(cell_number(hits, r, 0)) }
+    let all = Rows { ids: Set.new<i64>() }
+    take_ids(mut db, mut all, ids.view_of())?
+    if all.recs.len() == 0 {
+        let no = query(mut db, "SELECT 1 FROM refused WHERE isbn = ?1 LIMIT 1", [bsqlite.OwnedVal.text(isbn)])?
+        return if no.len() > 0 { .NotAList } else { .NotFound }
+    }
+    let every: Vec<u64> = []
+    for i in 0..all.recs.len() { every.push(i) }
+    let winner = tome_core.best(tome_core.Ask { title: "" }, all.recs.view_of(), every.view_of())
+    .List(copy_found(all.found[winner]))
+}
+
+/// What the catalogue says about itself.
+pub struct About {
+    pub date: str
+    pub lists: u64
+    pub refused: u64
+    pub load_ms: u64
+}
+
+pub fn about(home: str) -> About needs { std.sys.Fs } fails { CatalogueError } {
+    let db = open(home)?
+    defer bsqlite.Database.close(move db)
+    let rows = query(mut db, "SELECT k, v FROM meta", [])?
+    let out = About { date: "", lists: 0, refused: 0, load_ms: 0 }
+    for r in 0..rows.len() {
+        let k = cell_text(rows, r, 0)
+        let v = cell_text(rows, r, 1)
+        if k == "date" { out.date = v }
+        else if k == "lists" { out.lists = std.num.parse_u64(v) ?? 0 }
+        else if k == "refused" { out.refused = std.num.parse_u64(v) ?? 0 }
+        else if k == "load_ms" { out.load_ms = std.num.parse_u64(v) ?? 0 }
+    }
+    out
+}
+
+/// `n` different accepted records, chosen by `seed`, with their lists. The same seed and the
+/// same catalogue give the same records.
+pub fn sample(home: str, n: u64, seed: u64) -> Vec<Found> needs { std.sys.Fs } fails { CatalogueError } {
+    let lists = about(home)?.lists
+    let want = std.num.min(std.num.min(n, lists), KEY_ROWS)
+    let db = open(home)?
+    defer bsqlite.Database.close(move db)
+    let seen = Set.new<u64>()
+    let ids: Vec<u64> = []
+    let state = seed
+    while ids.len() < want {
+        state = next_random(state)
+        let id = 1 + (state >> 16) % lists
+        if seen.insert(id) { ids.push(id) }
+    }
+    let all = Rows { ids: Set.new<i64>() }
+    take_ids(mut db, mut all, ids.view_of())?
+    let out: Vec<Found> = []
+    for f in all.found { out.push(copy_found(f)) }
+    out
+}
+
+@overflow(wrap)
+priv fn next_random(x: u64) -> u64 { x * 6_364_136_223_846_793_005 + 1_442_695_040_888_963_407 }

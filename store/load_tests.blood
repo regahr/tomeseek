@@ -1,0 +1,59 @@
+namespace tome_store
+
+fn pack_of(dir: str, name: str, title: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_pack(dir, name, pack_lines([book("/books/OL1M", title, "Al Writer")]), 1)?
+}
+
+test "two loads, one lock" {
+    provide { std.sys.Host } {
+        let dir = loaded([book("/books/OL1M", "First book", "Al Writer")])?
+        let pack = pack_of(dir, "second", "Second book")?
+        {
+            let fd = std.sys.Fs.open("$dir/home/load.lock", std.sys.OpenHow.ReadWriteCreateNoFollow)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.lock(fd, std.os.FlockMode.ExclusiveNonBlocking)?
+            let held = try load(pack, "$dir/home")
+            assert held is .Err(.Busy)
+        }
+        assert title_kind(dir, "First book", "Writer")?.starts_with("list ")
+        // The lock is free again.
+        assert load(pack, "$dir/home")?.accepted == 1
+        done(dir)
+    }
+}
+
+test "look-up during a load" {
+    provide { std.sys.Host } {
+        let dir = loaded([book("/books/OL1M", "First book", "Al Writer")])?
+        let ask = tome_core.Ask { title: "Second book", writer: "Writer" }
+        // A reader that opened the old file before the rename.
+        let db = bsqlite.Database.open("$dir/home/catalogue.db")?
+        defer bsqlite.Database.close(move db)
+        assert kind(title_in(mut db, tome_core.Ask { title: "First book" })?).starts_with("list ")
+        let _ = load(pack_of(dir, "second", "Second book")?, "$dir/home")?
+        // The old handle is refused, thus it cannot give a wrong answer.
+        assert try { title_in(mut db, ask)? } is .Err(.Moved)
+        // A look-up opens again and reads the new file.
+        assert kind(by_title("$dir/home", ask)?).starts_with("list ")
+        done(dir)
+    }
+}
+
+test "no space keeps the old file" {
+    provide { std.sim.SimDisk } {
+        provide { std.sys.SimFs, std.sys.Clock.Fixed } {
+            std.sys.Fs.make_dir_all("/t")?
+            let first = pack_of("/t", "first", "First book")?
+            let _ = load(first, "/t/home")?
+            let many: Vec<TRec> = []
+            for i in 0..2000u64 { many.push(book("/books/OL${100 + i}M", "Made up book $i", "Al Writer")) }
+            let big = write_pack("/t", "big", pack_lines(many), 2000)?
+            std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: std.sys.Fs.stat(big)?.len + 120_000 })
+            let res = try load(big, "/t/home")
+            assert res is .Err(.Disk)
+            std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })
+            assert title_kind("/t", "First book", "Writer")?.starts_with("list ")
+            assert !std.sys.Fs.exists("/t/home/catalogue.new.db")?
+        }
+    }
+}

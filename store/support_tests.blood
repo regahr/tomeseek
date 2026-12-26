@@ -1,0 +1,104 @@
+namespace tome_store
+
+// Made-up books and writers.
+
+@derive(std.Json)
+struct TRec {
+    pub key: str
+    pub work: str = ""
+    pub title: str
+    pub subtitle: str = ""
+    pub writer: str = ""
+    pub year: u64 = 0
+    pub edition: str = ""
+    pub lang: str = "eng"
+    pub pages: u64 = 0
+    pub isbn: Vec<str> = []
+    pub years: Vec<u64> = []
+    pub editions: u64 = 1
+    pub toc: Vec<tome_core.Entry> = []
+}
+
+/// Entries from "label|title" texts. A text without `|` is a title.
+fn toc(lines: [str]) -> Vec<tome_core.Entry> {
+    let out: Vec<tome_core.Entry> = []
+    for line in lines {
+        let parts = line.split("|")
+        if parts.len() == 2 {
+            out.push(tome_core.Entry { label: parts[0].clone(), title: parts[1].clone(), level: 0 })
+        } else {
+            out.push(tome_core.Entry { label: "", title: line.clone(), level: 0 })
+        }
+    }
+    out
+}
+
+fn plain_toc() -> Vec<tome_core.Entry> {
+    toc(["Elements of training", "Food and water", "Balance and rest", "Extra training", "Race day plans", "Marathon training on 70-85miles per week", "Many marathons."])
+}
+
+fn pack_lines(recs: [TRec]) -> str {
+    let text = ""
+    for r in recs {
+        text.push(std.json.encode(r))
+        text.push("\n")
+    }
+    text
+}
+
+fn hex_of(d: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in d { out.push_hex(b.to_u64(), 2, std.enc.Case.Lower) }
+    out.to_str() ?? ""
+}
+
+/// Writes `name`.jsonl.gz and its manifest into `dir`. `lines` is the count the manifest names.
+fn write_pack(dir: str, name: str, text: str, lines: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let gz = std.compress.gzip.compress(std.bytes.of_str(text))
+    let sum = std.crypto.sha256(gz.view_of())
+    let manifest = "{\"source\":\"made-up-file\",\"date\":\"2026-02\",\"pack\":\"$name.jsonl.gz\",\"lines\":$lines,\"sha256\":\"${hex_of(sum)}\"}\n"
+    let path = "$dir/$name.jsonl.gz"
+    std.sys.Fs.write(path, gz)?
+    std.sys.write_text("$dir/$name.manifest.json", manifest)?
+    path
+}
+
+/// A new temporary folder.
+fn fresh() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let t = std.r#test.TempDir.with_prefix("tomeseek")?
+    std.r#test.TempDir.keep(move t)
+}
+
+fn done(dir: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove_tree(dir)? } catch { std.sys.IoError { .. } => () }
+}
+
+fn five() -> Vec<tome_core.Entry> {
+    toc(["Morning song", "Night song", "River song", "Stone song", "Wind song"])
+}
+
+fn book(key: str, title: str, writer: str) -> TRec {
+    TRec { key: key.clone(), title: title.clone(), writer: writer.clone(), year: 2000, toc: five() }
+}
+
+/// A temporary folder with a catalogue of `recs` in `dir`/home.
+fn loaded(recs: [TRec]) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, LoadError } {
+    let dir = fresh()?
+    let path = write_pack(dir, "pack", pack_lines(recs), recs.len())?
+    let _ = load(path, "$dir/home")?
+    dir
+}
+
+/// One word for an answer, so that a test can name what it expects.
+fn kind(a: Answer) -> str {
+    match a {
+        .List(f) => "list ${f.address}",
+        .Choices { books, .. } => "choice ${books.len()}",
+        .NotAList => "not a list",
+        .NotFound => "not found",
+    }
+}
+
+fn title_kind(dir: str, title: str, writer: str) -> str needs { std.sys.Fs } fails { CatalogueError } {
+    kind(by_title("$dir/home", tome_core.Ask { title: title.clone(), writer: writer.clone() })?)
+}

@@ -61,11 +61,7 @@ pub fn level(ask: Ask, rec: Rec) -> Level {
     let equal = full == rec.k_full || (main == rec.k_main && (typed_writer || main == full))
     if equal && same_numbers { return .Same }
     if !typed_writer || !same_numbers { return .No }
-    let typed = word_set(full)
-    let have = word_set(rec.k_main)
-    let present: u64 = 0
-    for w in typed.items_view() { if have.contains(w) { present += 1 } }
-    if present * 10 >= typed.len() * 8 && rec.k_main.split(" ").len() <= typed.len() * 2 { .Near } else { .No }
+    if near_title(full, rec.k_main) { .Near } else { .No }
 }
 
 /// The typed words that the title of the record does not have.
@@ -140,4 +136,14 @@ pub fn best(ask: Ask, recs: [Rec], group: [u64]) -> u64 {
         if better(same, recs[i], at_same, recs[at]) { at = i; at_same = same }
     }
     at
+}
+
+/// A fast first check for a near title, before the record is read: 8 of 10 typed words stand in
+/// the main title, and that title has at most two times as many words.
+pub fn near_title(typed_full: str, k_main: str) -> bool {
+    let typed = word_set(typed_full)
+    let have = word_set(k_main)
+    let present: u64 = 0
+    for w in typed.items_view() { if have.contains(w) { present += 1 } }
+    typed.len() > 0 && present * 10 >= typed.len() * 8 && k_main.split(" ").len() <= typed.len() * 2
 }

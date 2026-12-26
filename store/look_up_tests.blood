@@ -1,0 +1,74 @@
+namespace tome_store
+
+priv const URL: str = "list https://openlibrary.org/books/"
+
+test "near title limits" {
+    provide { std.sys.Host } {
+        let dir = loaded([book("/books/OL1M", "one two three four five six seven eight", "Al Writer"), book("/books/OL2M", "red orange yellow green", "Bo Writer")])?
+        // 8 of 10 typed words stand in the title, then 7 of 10.
+        assert title_kind(dir, "one two three four five six seven eight nine ten", "Writer")? == "${URL}OL1M"
+        assert title_kind(dir, "one two three four five six seven nine ten eleven", "Writer")? == "not found"
+        // The title of the record has two times as many words, then more than two times.
+        assert title_kind(dir, "red orange", "Writer")? == "${URL}OL2M"
+        assert title_kind(dir, "red", "Writer")? == "not found"
+        done(dir)
+    }
+}
+
+test "isbn not in the file" {
+    provide { std.sys.Host } {
+        let dir = loaded([book("/books/OL1M", "Some songs", "Al Writer")])?
+        assert kind(by_isbn("$dir/home", "9780000000002")?) == "not found"
+        done(dir)
+    }
+}
+
+test "refused by title" {
+    provide { std.sys.Host } {
+        let bad = TRec { key: "/books/OL9M", title: "Numbers only", writer: "Al Writer", toc: toc(["One", "Two"]) }
+        let dir = loaded([book("/books/OL1M", "Some songs", "Al Writer"), bad])?
+        assert title_kind(dir, "Numbers Only", "Writer")? == "not a list"
+        assert title_kind(dir, "Numbers Only", "")? == "not a list"
+        assert title_kind(dir, "Numbers Only", "Other")? == "not found"
+        done(dir)
+    }
+}
+
+test "numbers must agree" {
+    provide { std.sys.Host } {
+        let dir = loaded([book("/books/OL1M", "Calculus Volume 1", "Al Writer"), book("/books/OL2M", "Calculus Volume 2", "Al Writer")])?
+        assert title_kind(dir, "Calculus Volume 1", "Writer")? == "${URL}OL1M"
+        assert title_kind(dir, "Calculus Volume 2", "Writer")? == "${URL}OL2M"
+        assert title_kind(dir, "Calculus Volume 3", "Writer")? == "not found"
+        done(dir)
+    }
+}
+
+test "a workbook is a different book" {
+    provide { std.sys.Host } {
+        let dir = loaded([book("/books/OL1M", "Deep water workbook", "Al Writer"), book("/books/OL2M", "Calm sea: a study guide", "Al Writer")])?
+        assert title_kind(dir, "Deep water", "Writer")? == "not found"
+        assert title_kind(dir, "Calm sea", "Writer")? == "not found"
+        assert title_kind(dir, "Deep water workbook", "Writer")? == "${URL}OL1M"
+        done(dir)
+    }
+}
+
+test "record without a writer" {
+    provide { std.sys.Host } {
+        let dir = loaded([TRec { key: "/books/OL1M", title: "Old tales", subtitle: "from the hills", toc: five() }])?
+        assert title_kind(dir, "Old tales from the hills", "Anyone")? == "${URL}OL1M"
+        // Only an equal full title counts.
+        assert title_kind(dir, "Old tales", "Anyone")? == "not found"
+        done(dir)
+    }
+}
+
+test "subtitle without a writer" {
+    provide { std.sys.Host } {
+        let dir = loaded([book("/books/OL1M", "Russian", "Al Writer")])?
+        assert title_kind(dir, "Russian: An Essential Grammar", "")? == "not found"
+        assert title_kind(dir, "Russian", "")? == "${URL}OL1M"
+        done(dir)
+    }
+}

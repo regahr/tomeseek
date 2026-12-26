@@ -1,0 +1,303 @@
+namespace tome_store
+
+/// What a load says at its end.
+pub struct Report {
+    pub lines: u64 = 0
+    pub accepted: u64 = 0
+    pub refused: u64 = 0
+    pub broken: u64 = 0
+    /// Count for each reason, in the order first seen.
+    pub reasons: Vec<Reason> = []
+}
+
+pub struct Reason {
+    pub why: str
+    pub count: u64
+}
+
+pub enum LoadError {
+    NoPack { path: str },
+    NoManifest { path: str },
+    WrongHash,
+    WrongCount { want: u64, got: u64 },
+    TooManyBroken { broken: u64, lines: u64 },
+    Busy,
+    BadPack,
+    Disk,
+    Damaged,
+}
+
+priv const BATCH: u64 = 10_000
+
+priv const SCHEMA: str = "PRAGMA journal_mode=DELETE;
+CREATE TABLE doc (id INTEGER PRIMARY KEY, source TEXT NOT NULL, address TEXT NOT NULL, how TEXT NOT NULL, seen_on TEXT NOT NULL, origin TEXT NOT NULL, kind TEXT NOT NULL, title TEXT, writer TEXT, year INTEGER, edition TEXT, lang TEXT, years TEXT, k_full TEXT, k_main TEXT, text TEXT NOT NULL, marks TEXT NOT NULL, subtitle TEXT, work TEXT, number INTEGER);
+CREATE TABLE isbn (n TEXT, doc INTEGER);
+CREATE TABLE by_writer (w TEXT, doc INTEGER, k_main TEXT);
+CREATE TABLE refused (key TEXT, isbn TEXT, k_main TEXT, writer TEXT, why TEXT);
+CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT);"
+
+// The indexes are made after the rows, which is quicker than one change for each row.
+priv const INDEXES: str = "CREATE INDEX doc_main ON doc(k_main);
+CREATE INDEX doc_full ON doc(k_full);
+CREATE INDEX isbn_n ON isbn(n);
+CREATE INDEX by_writer_w ON by_writer(w);
+CREATE INDEX refused_isbn ON refused(isbn);
+CREATE INDEX refused_main ON refused(k_main);"
+
+priv const INSERT_DOC: str = "INSERT INTO doc VALUES(?1,?2,?3,'file',?4,?5,'book',?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)"
+priv const INSERT_ISBN: str = "INSERT INTO isbn VALUES(?1,?2)"
+priv const INSERT_WRITER: str = "INSERT INTO by_writer VALUES(?1,?2,?3)"
+priv const INSERT_REFUSED: str = "INSERT INTO refused VALUES(?1,?2,?3,?4,?5)"
+
+priv fn db_error(e: bsqlite.Error) -> LoadError {
+    if e is .Full { .Disk } else if e is .Io { .Disk } else { .Damaged }
+}
+
+priv fn exec(mut db: bsqlite.Database, sql: str) needs { std.sys.Fs } fails { LoadError } {
+    let _ = try { db.exec(sql)? } catch { e => fail db_error(e) }
+}
+
+priv fn exec_with(mut db: bsqlite.Database, sql: str, params: [bsqlite.OwnedVal]) needs { std.sys.Fs } fails { LoadError } {
+    let _ = try { db.exec_params(sql, params)? } catch { e => fail db_error(e) }
+}
+
+/// Runs one prepared insert.
+priv fn insert(mut st: bsqlite.Statement, mut db: bsqlite.Database, params: [bsqlite.OwnedVal]) needs { std.sys.Fs } fails { LoadError } {
+    try {
+        for i in 0..params.len() { st.bind((i + 1).to_u32(), params[i])? }
+        while st.step(mut db)? == .Row { () }
+        st.reset(mut db)?
+    } catch { e => fail db_error(e) }
+}
+
+priv fn finish(move st: bsqlite.Statement, mut db: bsqlite.Database) needs { std.sys.Fs } {
+    match bsqlite.Statement.finish(move st, mut db) {
+        .Closed => (),
+        .Failed(_) => (),
+        .WrongOwner(other) => finish(move other, mut db),
+    }
+}
+
+priv fn prepare(mut db: bsqlite.Database, sql: str) -> bsqlite.Statement needs { std.sys.Fs } fails { LoadError } {
+    try { db.prepare(sql)? } catch { e => fail db_error(e) }
+}
+
+priv fn text(s: str) -> bsqlite.OwnedVal { bsqlite.OwnedVal.text(s) }
+priv fn int(n: u64) -> bsqlite.OwnedVal { bsqlite.OwnedVal.Int(n.to_i64()) }
+
+/// The number of a record key "/books/OL123M". `.None` for every other text, thus an address
+/// that the tool prints always has this form.
+priv fn record_number(key: str) -> Option<u64> {
+    if !key.starts_with("/books/OL") || !key.ends_with("M") || key.len() < 11 || key.len() > 28 { return .None }
+    let digits: str = key[9..key.len() - 1].clone()
+    if !tome_core.is_digits(digits) { return .None }
+    .Some(std.num.parse_u64(digits) ?? 0)
+}
+
+/// Writers, each one time.
+priv fn writers(s: str) -> str {
+    let seen = Set.new<str>()
+    let out = ""
+    for part in tome_core.clean(s).split(";") {
+        let name: str = part.trim().clone()
+        if name.len() == 0 || !seen.insert(name.clone()) { continue }
+        if out.len() > 0 { out.push("; ") }
+        out.push(name)
+    }
+    out
+}
+
+priv fn count_reason(mut report: Report, why: str) {
+    for i in 0..report.reasons.len() {
+        if report.reasons[i].why == why { report.reasons[i].count += 1; return }
+    }
+    report.reasons.push(Reason { why: why.clone(), count: 1 })
+}
+
+/// What each row of this pack has in common.
+priv struct Sink {
+    source: str
+    date: str
+}
+
+priv fn store_record(mut db: bsqlite.Database, mut doc: bsqlite.Statement, mut isbn: bsqlite.Statement, mut by: bsqlite.Statement, mut no: bsqlite.Statement, sink: Sink, line: [u8], mut report: Report) needs { std.sys.Fs } fails { LoadError } {
+    report.lines += 1
+    let rec: PackRec = try {
+        std.json.decode<PackRec>(std.bytes.to_str(line)?)?
+    } catch {
+        std.Malformed { .. } => { report.broken += 1; return },
+        std.json.Bad { .. } => { report.broken += 1; return },
+    }
+    let .Some(number) = record_number(rec.key) else { report.broken += 1; return }
+    let title = tome_core.clean(rec.title)
+    let subtitle = tome_core.clean(rec.subtitle)
+    let writer = writers(rec.writer)
+    let k_main = tome_core.main_key(title)
+    let numbers: Vec<str> = []
+    let seen = Set.new<str>()
+    for n in rec.isbn {
+        if tome_core.isbn13(n) is .Some(v) { if seen.insert(v.clone()) { numbers.push(v.clone()) } }
+    }
+    let judged = tome_core.judge(rec.toc, rec.pages)
+    if judged.why.len() > 0 {
+        report.refused += 1
+        count_reason(mut report, judged.why)
+        if numbers.len() == 0 { numbers.push("") }
+        for n in numbers {
+            insert(mut no, mut db, [text(rec.key), text(n), text(k_main), text(writer), text(judged.why)])?
+        }
+        return
+    }
+    report.accepted += 1
+    let id = report.accepted
+    let years = ""
+    for y in rec.years {
+        if years.len() > 0 { years.push(",") }
+        years.push("$y")
+    }
+    insert(mut doc, mut db, [
+        int(id), text(sink.source), text("https://openlibrary.org${rec.key}"), text(sink.date), text("${report.lines}"),
+        text(title), text(writer), int(rec.year), text(tome_core.clean(rec.edition)), text(tome_core.clean(rec.lang)),
+        text(years), text(tome_core.full_key(title, subtitle)), text(k_main),
+        text(std.text.join(judged.lines, "\n")), text(judged.marks), text(subtitle), text(tome_core.clean(rec.work)), int(number),
+    ])?
+    for n in numbers { insert(mut isbn, mut db, [text(n), int(id)])? }
+    let words = Set.new<str>()
+    for w in tome_core.name_words(writer) {
+        if words.insert(w.clone()) { insert(mut by, mut db, [text(w), int(id), text(k_main)])? }
+    }
+}
+
+/// Stores each full line that waits, and keeps the rest.
+priv fn take_lines(mut db: bsqlite.Database, mut doc: bsqlite.Statement, mut isbn: bsqlite.Statement, mut by: bsqlite.Statement, mut no: bsqlite.Statement, sink: Sink, mut waiting: std.bytes.Bytes, expected: u64, mut report: Report) needs { std.sys.Fs } fails { LoadError } {
+    let start: u64 = 0
+    while true {
+        let data: [u8] = waiting.view_of()
+        let stop = std.bytes.find_byte(data, start, data.len(), '\n')
+        if stop >= data.len() { break }
+        store_record(mut db, mut doc, mut isbn, mut by, mut no, sink, data[start..stop], mut report)?
+        start = stop + 1
+        // Stop early when the limit of 1 broken line in 100 is already passed.
+        if report.broken * 100 > expected { fail .TooManyBroken { broken: report.broken, lines: report.lines } }
+        if report.lines % BATCH == 0 { exec(mut db, "COMMIT; BEGIN")? }
+    }
+    waiting.consume(start)
+    if waiting.len() > LINE_MOST { fail .BadPack }
+}
+
+/// Reads the pack and writes its rows. It commits each 10,000 lines.
+priv fn read_pack(mut db: bsqlite.Database, mut doc: bsqlite.Statement, mut isbn: bsqlite.Statement, mut by: bsqlite.Statement, mut no: bsqlite.Statement, pack: str, manifest: Manifest) -> Report needs { std.sys.Fs } fails { LoadError } {
+    let report = Report {}
+    let sink = Sink { source: manifest.source.clone(), date: manifest.date.clone() }
+    let fd: std.os.Fd = try { std.sys.Fs.open(pack, std.sys.OpenHow.Read)? } catch { std.sys.IoError { .. } => fail .BadPack }
+    defer std.sys.Fs.close_quiet(move fd)
+    // The hash of the bytes that are read is examined again, thus a file that changes under the
+    // load does not get in.
+    let h = std.crypto.Sha256.new()
+    // The pack is larger than the default limit of the decoder.
+    let gz = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX })
+    let block = std.bytes.Bytes.new()
+    let out: Vec<u8> = []
+    let waiting = std.bytes.Bytes.new()
+    let at: u64 = 0
+    let end = false
+    exec(mut db, "BEGIN")?
+    while !end {
+        let n = read_block(fd, at, mut block)?
+        at += n
+        end = n == 0
+        h.update(block.view_of())
+        let first = true
+        while true {
+            out.clear()
+            // A small block can open to much output. It comes out one step at a time.
+            let made: u64 = try {
+                if end {
+                    gz.finish_bounded(STEP, mut out)?
+                } else if first {
+                    let (_, m) = gz.push_bounded(block.view_of(), STEP, mut out)?
+                    m
+                } else {
+                    let (_, m) = gz.push_bounded(b"", STEP, mut out)?
+                    m
+                }
+            } catch { _ => fail .BadPack }
+            first = false
+            waiting.push_bytes(out.view_of())
+            take_lines(mut db, mut doc, mut isbn, mut by, mut no, sink, mut waiting, manifest.lines, mut report)?
+            if made == 0 { break }
+        }
+    }
+    if !gz.is_finished() { fail .BadPack }
+    // A last line with no line end.
+    if waiting.len() > 0 {
+        store_record(mut db, mut doc, mut isbn, mut by, mut no, sink, waiting.view_of(), mut report)?
+    }
+    let sum = h.finish()
+    if hex(sum) != manifest.sha256 { fail .WrongHash }
+    if report.broken * 100 > report.lines { fail .TooManyBroken { broken: report.broken, lines: report.lines } }
+    if report.lines != manifest.lines { fail .WrongCount { want: manifest.lines, got: report.lines } }
+    exec(mut db, "COMMIT")?
+    report
+}
+
+/// Writes the full database `path` from the pack.
+priv fn build(path: str, pack: str, manifest: Manifest) -> Report needs { std.sys.Fs, std.sys.Clock } fails { LoadError } {
+    let begun = std.sys.Clock.now()
+    let db: bsqlite.Database = try { bsqlite.Database.open_rw(path)? } catch { e => fail db_error(e) }
+    defer bsqlite.Database.close(move db)
+    exec(mut db, SCHEMA)?
+    let doc = prepare(mut db, INSERT_DOC)?
+    defer finish(move doc, mut db)
+    let isbn = prepare(mut db, INSERT_ISBN)?
+    defer finish(move isbn, mut db)
+    let by = prepare(mut db, INSERT_WRITER)?
+    defer finish(move by, mut db)
+    let no = prepare(mut db, INSERT_REFUSED)?
+    defer finish(move no, mut db)
+    let report = read_pack(mut db, mut doc, mut isbn, mut by, mut no, pack, manifest)?
+    exec(mut db, INDEXES)?
+    let ms = (std.sys.Clock.now() - begun) / 1_000_000
+    for (k, v) in [("source", manifest.source.clone()), ("date", manifest.date.clone()), ("sha256", manifest.sha256.clone()), ("lines", "${report.lines}"), ("lists", "${report.accepted}"), ("refused", "${report.refused}"), ("broken", "${report.broken}"), ("load_ms", "$ms")] {
+        exec_with(mut db, "INSERT INTO meta VALUES(?1,?2)", [text(k), text(v)])?
+    }
+    report
+}
+
+/// The integrity check of SQLite on the new file.
+priv fn check(path: str) needs { std.sys.Fs } fails { LoadError } {
+    let db: bsqlite.Database = try { bsqlite.Database.open(path)? } catch { e => fail db_error(e) }
+    defer bsqlite.Database.close(move db)
+    let rows = try { db.query("PRAGMA integrity_check")? } catch { e => fail db_error(e) }
+    let ok = rows.len() == 1 && rows.cell(0, 0) is .Some(v) && v.as_str() == .Some("ok")
+    if !ok { fail .Damaged }
+}
+
+priv fn remove_new(home: str) needs { std.sys.Fs } {
+    for name in ["catalogue.new.db", "catalogue.new.db-journal", "catalogue.new.db-wal", "catalogue.new.db-shm"] {
+        try { std.sys.Fs.remove("$home/$name")? } catch { std.sys.IoError { .. } => () }
+    }
+}
+
+/// Makes `home`/catalogue.db from the pack. The old file stays until the new one passed its check.
+pub fn load(pack: str, home: str) -> Report needs { std.sys.Fs, std.sys.Clock } fails { LoadError } {
+    let manifest = read_manifest(pack)?
+    if file_hash(pack)? != manifest.sha256 { fail .WrongHash }
+    try { std.sys.Fs.make_dir_all(home)? } catch { std.sys.IoError { .. } => fail .Disk }
+    // One load at a time. The system takes the lock away when the process ends, also after a kill.
+    let lock: std.os.Fd = try { std.sys.Fs.open("$home/load.lock", std.sys.OpenHow.ReadWriteCreateNoFollow)? } catch {
+        std.sys.IoError { .. } => fail .Disk,
+    }
+    defer std.sys.Fs.close_quiet(move lock)
+    try { std.sys.Fs.lock(lock, std.os.FlockMode.ExclusiveNonBlocking)? } catch {
+        std.sys.IoError { .. } => fail .Busy,
+    }
+    remove_new(home)
+    // Declared after the lock, thus it runs while the lock is still held.
+    errdefer remove_new(home)
+    let fresh = "$home/catalogue.new.db"
+    let report = build(fresh, pack, manifest)?
+    check(fresh)?
+    try { std.sys.Fs.rename(fresh, "$home/catalogue.db")? } catch { std.sys.IoError { .. } => fail .Disk }
+    report
+}
