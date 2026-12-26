@@ -34,6 +34,9 @@ The list rule decides if a catalogue entry is a list of chapters. The tool appli
    - At least 4 of every 5 chapter names have two letters in a row.
    - Fewer than half of the lines are volume lines. A volume line starts with a number in brackets ("[2]"), or with "Bd", "Vol" or "Tomo" (also after numbers, such as "1.-2. Bd."), or with a word such as "Volume" or "Band" and then a number.
    - The pages of the book, divided by the number of chapter lines, are 90 or less. When the page count is not known, this check is skipped.
+   - Less than half of the chapter names are the names of the record's writers.
+   - When half or more of the lines have the form "title / name", the titles before the slash have more different words than there are such lines. This refuses the volumes of collected works.
+   - At least half of the chapter names are different from each other.
    Before these checks: a list is refused when half or more of its entries have a label with words and a title that is only a number (a page number).
 6. A list that is not accepted goes to the `refused` table with its reason. The load counts each reason.
 
@@ -49,6 +52,9 @@ These are the reason texts that the load writes, word for word:
 | `too few chapter lines` | Fewer than 5 chapter lines. |
 | `fewer than 5 different names` | Fewer than 5 different chapter names. |
 | `lines without words` | Fewer than 4 of 5 chapter names have two letters in a row. |
+| `writer names in place of names` | Half or more of the chapter names are the names of the record's writers. |
+| `volumes of collected works in place of chapters` | Lines of the form "title / name" whose titles use very few different words. |
+| `most names are repeats` | Less than half of the chapter names are different. |
 | `too many pages for each name` | The pages of the book are more than 90 times the number of chapter lines. |
 
 When a look-up finds only refused records for a title, the answer is: "The catalogue has a list for this edition, but it is not a list of chapters."

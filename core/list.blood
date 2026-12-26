@@ -175,10 +175,17 @@ priv fn volume_line(line: str, all: [str]) -> bool {
 
 priv fn part_word(w: str) -> bool { w == "part" || w == "section" || w == "book" || w == "volume" }
 
+/// The words of a name in one fixed order, thus "Ferrik, Bo" and "Bo Ferrik" are equal.
+priv fn name_key(name: str) -> str {
+    let w = words(name)
+    w.sort()
+    std.text.join(w, " ")
+}
+
 priv fn refused(why: str) -> Judged { Judged { why: why.clone(), lines: [], marks: "" } }
 
 /// The list rule: is this a list of chapters? `pages` is 0 when not known.
-pub fn judge(entries: [Entry], pages: u64) -> Judged {
+pub fn judge(entries: [Entry], pages: u64, writer: str) -> Judged {
     if entries.len() > MOST_ENTRIES { return refused("too many chapter lines") }
     // Some records have the name in the label and a page number in the title.
     let paged: u64 = 0
@@ -222,6 +229,15 @@ pub fn judge(entries: [Entry], pages: u64) -> Judged {
     let printed: u64 = 0
     let volumes: u64 = 0
     let names = Set.new<str>()
+    let writers = Set.new<str>()
+    for w in writer.split(";") {
+        let k = name_key(w)
+        if k.len() > 0 { let _ = writers.insert(k) }
+    }
+    let by_writers: u64 = 0
+    // "Essays / Ana Vell": the lines with a slash and the words that stand before the slash.
+    let slashed: u64 = 0
+    let before = Set.new<str>()
     for i in 0..lines.len() {
         let kind = kinds[i]
         if kind == 2 { marks.push("x"); continue }
@@ -233,13 +249,23 @@ pub fn judge(entries: [Entry], pages: u64) -> Judged {
         chapters += 1
         let c = cut(lines[i])
         if has_word(c.name) { with_words += 1 }
+        if writers.contains(name_key(c.name)) { by_writers += 1 }
+        if c.name.contains(" / ") {
+            slashed += 1
+            let parts = c.name.split(" / ")
+            for w in words(parts[0]) { let _ = before.insert(w.clone()) }
+        }
         let _ = names.insert(key(c.name))
     }
 
     if volumes > 0 && volumes * 2 >= printed { return refused("volume numbers in place of chapters") }
     if chapters < 5 { return refused("too few chapter lines") }
     if chapters > 200 { return refused("too many chapter lines") }
+    if by_writers * 2 >= chapters { return refused("writer names in place of names") }
+    // Titles of essays have many different words. The volumes of collected works have few.
+    if slashed * 2 >= chapters && before.len() <= slashed { return refused("volumes of collected works in place of chapters") }
     if names.len() < 5 { return refused("fewer than 5 different names") }
+    if names.len() * 2 < chapters { return refused("most names are repeats") }
     if with_words * 5 < chapters * 4 { return refused("lines without words") }
     if pages > 90 * chapters { return refused("too many pages for each name") }
     Judged { why: "", lines, marks }
