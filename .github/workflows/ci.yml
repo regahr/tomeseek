@@ -1,0 +1,23 @@
+# Not run yet: it starts with the first push. A build on Linux was not tried.
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Blood 0.0.23, the same commit as package.lock. No token.
+      - uses: anomalyco/blood/.github/actions/setup-blood@f3fc22cb0beab5bef698feaf274a7d472deb61af
+      - run: blood pkg fetch
+      - run: blood test --dev
+      - run: blood test --release
+      - run: blood build tomeseek.main -o tomeseek
+      - run: tools/guard.sh

@@ -169,7 +169,7 @@ priv fn store_record(mut db: bsqlite.Database, mut doc: bsqlite.Statement, mut i
 }
 
 /// Stores each full line that waits, and keeps the rest.
-priv fn take_lines(mut db: bsqlite.Database, mut doc: bsqlite.Statement, mut isbn: bsqlite.Statement, mut by: bsqlite.Statement, mut no: bsqlite.Statement, sink: Sink, mut waiting: std.bytes.Bytes, expected: u64, mut report: Report) needs { std.sys.Fs } fails { LoadError } {
+priv fn take_lines(mut db: bsqlite.Database, mut doc: bsqlite.Statement, mut isbn: bsqlite.Statement, mut by: bsqlite.Statement, mut no: bsqlite.Statement, sink: Sink, mut waiting: std.bytes.Bytes, mut report: Report) needs { std.sys.Fs } fails { LoadError } {
     let start: u64 = 0
     while true {
         let data: [u8] = waiting.view_of()
@@ -177,8 +177,6 @@ priv fn take_lines(mut db: bsqlite.Database, mut doc: bsqlite.Statement, mut isb
         if stop >= data.len() { break }
         store_record(mut db, mut doc, mut isbn, mut by, mut no, sink, data[start..stop], mut report)?
         start = stop + 1
-        // Stop early when the limit of 1 broken line in 100 is already passed.
-        if report.broken * 100 > expected { fail .TooManyBroken { broken: report.broken, lines: report.lines } }
         if report.lines % BATCH == 0 { exec(mut db, "COMMIT; BEGIN")? }
     }
     waiting.consume(start)
@@ -224,7 +222,7 @@ priv fn read_pack(mut db: bsqlite.Database, mut doc: bsqlite.Statement, mut isbn
             } catch { _ => fail .BadPack }
             first = false
             waiting.push_bytes(out.view_of())
-            take_lines(mut db, mut doc, mut isbn, mut by, mut no, sink, mut waiting, manifest.lines, mut report)?
+            take_lines(mut db, mut doc, mut isbn, mut by, mut no, sink, mut waiting, mut report)?
             if made == 0 { break }
         }
     }
