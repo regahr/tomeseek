@@ -72,3 +72,14 @@ test "subtitle without a writer" {
         done(dir)
     }
 }
+
+test "a word in a subtitle does not make a different book" {
+    provide { std.sys.Host } {
+        let law = TRec { key: "/books/OL1M", title: "Court practice", subtitle: "readings and hypothetical exercises", writer: "Al Writer", toc: five() }
+        let guide = TRec { key: "/books/OL2M", title: "Calm sea", subtitle: "a study guide", writer: "Al Writer", toc: five() }
+        let dir = loaded([law, guide])?
+        assert title_kind(dir, "Court practice", "Writer")? == "${URL}OL1M"
+        assert title_kind(dir, "Calm sea", "Writer")? == "not found"
+        done(dir)
+    }
+}

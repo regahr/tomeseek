@@ -118,18 +118,24 @@ priv fn take(mut out: Rows, rows: bsqlite.RowSet) {
     }
 }
 
-/// Reads the records with the ids of `ids` (`KEY_ROWS` at most) in one query.
+// The library reads the full table for `id IN (...)`. A part of a UNION ALL with `id = n` goes
+// to its row at once. The library has a limit on the number of parts, thus 50 for each query.
+priv const PARTS: u64 = 50
+
+/// Reads the records with the ids of `ids` (`KEY_ROWS` at most), `PARTS` in each query. The ids
+/// are numbers from this database, thus they stand in the text of the query.
 priv fn take_ids(mut db: bsqlite.Database, mut out: Rows, ids: [u64]) needs { std.sys.Fs } fails { CatalogueError } {
-    if ids.len() == 0 { return }
-    let marks = ""
-    let params: Vec<bsqlite.OwnedVal> = []
-    for id in ids {
-        if marks.len() > 0 { marks.push(",") }
-        marks.push("?")
-        params.push(bsqlite.OwnedVal.Int(id.to_i64()))
+    let at: u64 = 0
+    while at < ids.len() {
+        let sql = ""
+        for i in at..std.num.min(at + PARTS, ids.len()) {
+            if i > at { sql.push(" UNION ALL ") }
+            sql.push("SELECT $COLUMNS FROM doc WHERE id = ${ids[i]}")
+        }
+        let rows = query(mut db, sql, [])?
+        take(mut out, rows)
+        at += PARTS
     }
-    let rows = query(mut db, "SELECT $COLUMNS FROM doc WHERE id IN ($marks) ORDER BY id", params)?
-    take(mut out, rows)
 }
 
 priv fn copy_found(f: Found) -> Found {
@@ -189,7 +195,9 @@ priv fn title_in(mut db: bsqlite.Database, ask: tome_core.Ask) -> Answer needs {
         let near: Vec<u64> = []
         let surnames = tome_core.surnames(ask.writer)
         for i in 0..std.num.min(surnames.len(), SURNAMES_MOST) {
-            let rows = query(mut db, "SELECT doc, k_main FROM by_writer WHERE w = ?1 ORDER BY doc LIMIT $WRITER_ROWS", [bsqlite.OwnedVal.text(surnames[i].clone())])?
+            // No ORDER BY: the index gives the rows of one word in the order of `doc`, which is
+            // the rank. ORDER BY makes the library read and sort each row of the word.
+            let rows = query(mut db, "SELECT doc, k_main FROM by_writer WHERE w = ?1 LIMIT $WRITER_ROWS", [bsqlite.OwnedVal.text(surnames[i].clone())])?
             for r in 0..rows.len() {
                 if near.len() >= KEY_ROWS { break }
                 let id = cell_number(rows, r, 0)
@@ -253,11 +261,11 @@ pub fn by_isbn(home: str, isbn: str) -> Answer needs { std.sys.Fs } fails { Cata
 priv fn isbn_once(home: str, isbn: str) -> Answer needs { std.sys.Fs } fails { CatalogueError } {
     let db = open(home)?
     defer bsqlite.Database.close(move db)
-    let hits = query(mut db, "SELECT doc FROM isbn WHERE n = ?1 ORDER BY doc LIMIT $KEY_ROWS", [bsqlite.OwnedVal.text(isbn)])?
-    let ids: Vec<u64> = []
-    for r in 0..hits.len() { ids.push(cell_number(hits, r, 0)) }
+    let columns = "d."
+    columns.push(COLUMNS.replace(",", ",d."))
+    let hits = query(mut db, "SELECT $columns FROM isbn i JOIN doc d ON d.id = i.doc WHERE i.n = ?1 LIMIT $KEY_ROWS", [bsqlite.OwnedVal.text(isbn)])?
     let all = Rows { ids: Set.new<i64>() }
-    take_ids(mut db, mut all, ids.view_of())?
+    take(mut all, hits)
     if all.recs.len() == 0 {
         let no = query(mut db, "SELECT 1 FROM refused WHERE isbn = ?1 LIMIT 1", [bsqlite.OwnedVal.text(isbn)])?
         return if no.len() > 0 { .NotAList } else { .NotFound }

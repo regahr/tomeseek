@@ -28,15 +28,23 @@ priv fn word_set(k: str) -> Set<str> {
     s
 }
 
-/// A record about a different book has a word that the typed title does not have.
-priv fn about_a_book(k: str, typed: str) -> bool {
+priv fn has_new_word(k: str, typed: str, words: [str]) -> bool {
     let hay = " $k "
     let asked = " $typed "
-    for w in ["summary", "workbook", "study guide", "exam prep", "analysis", "solutions", "exercises", "answer key", "teacher", "teachers", "audio", "cd"] {
+    for w in words {
         let one = " $w "
         if hay.contains(one) && !asked.contains(one) { return true }
     }
     false
+}
+
+/// A record about a different book has a word that the typed title does not have. The title
+/// counts with all these words. A subtitle often says "analysis" or "exercises" for the book
+/// itself, thus only the sure words count there.
+priv fn about_a_book(rec: Rec, typed: str) -> bool {
+    if typed == rec.k_full { return false }
+    has_new_word(key(rec.title), typed, ["summary", "workbook", "study guide", "exam prep", "analysis", "solutions", "exercises", "answer key", "teacher", "teachers", "audio", "cd"]) ||
+        has_new_word(rec.k_full, typed, ["summary", "workbook", "study guide", "exam prep", "answer key"])
 }
 
 priv fn writer_fits(typed: str, record: str) -> bool {
@@ -53,7 +61,7 @@ pub fn level(ask: Ask, rec: Rec) -> Level {
     if full.len() == 0 { return .No }
     let typed_writer = ask.writer.len() > 0
     if typed_writer && rec.writer.len() > 0 && !writer_fits(ask.writer, rec.writer) { return .No }
-    if about_a_book(rec.k_full, full) { return .No }
+    if about_a_book(rec, full) { return .No }
     let same_numbers = numbers(main) == numbers(rec.k_main) || full == rec.k_full
     if typed_writer && rec.writer.len() == 0 {
         return if full == rec.k_full { .Same } else { .No }
