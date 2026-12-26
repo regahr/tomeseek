@@ -1,0 +1,130 @@
+namespace tome_core
+
+// Slow reference: the name's bytes occur, in order and together, somewhere in the line.
+fn stands_slow(line: str, name: str) -> bool {
+    let n = name.len()
+    if n == 0 {
+        return false
+    }
+    let m = line.len()
+    if n > m {
+        return false
+    }
+    for start: u64 in 0..(m - n + 1) {
+        let same = true
+        for j: u64 in 0..n {
+            if line.byte(start + j) != name.byte(j) {
+                same = false
+            }
+        }
+        if same {
+            return true
+        }
+    }
+    false
+}
+
+// Every text of 0 to 6 letters from a and b, as one list of the given length.
+fn ab_of_len(len: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let total: u64 = 1
+    for _ in 0..len {
+        total = total * 2
+    }
+    for code: u64 in 0..total {
+        let s = ""
+        let rest = code
+        for _ in 0..len {
+            if rest % 2 == 0 {
+                s.push("a")
+            } else {
+                s.push("b")
+            }
+            rest = rest / 2
+        }
+        out.push(s)
+    }
+    out
+}
+
+// A seeded generator (linear congruential, kept under 2^62 so it never overflows).
+fn step(state: u64) -> u64 {
+    (state * 1103515245 + 12345) % 2147483648
+}
+
+// One letter from a few kinds, including a two-byte one.
+fn token(state: u64) -> str {
+    let k = (state / 65536) % 4
+    if k == 0 {
+        "a"
+    } else if k == 1 {
+        "b"
+    } else if k == 2 {
+        "c"
+    } else {
+        "é"
+    }
+}
+
+test "stands: every line of 0 to 6 letters and every name of 1 to 3 letters over a and b agree with the slow version" {
+    let names: Vec<str> = []
+    for nl: u64 in 1..4 {
+        let got = ab_of_len(nl)
+        for n in got {
+            names.push(n.clone())
+        }
+    }
+    assert names.len() == 14
+    let pairs: u64 = 0
+    for ll: u64 in 0..7 {
+        let lines = ab_of_len(ll)
+        for line in lines {
+            for name in names {
+                assert stands(line, name) == stands_slow(line, name)
+                pairs = pairs + 1
+            }
+        }
+    }
+    assert pairs == 1778
+}
+
+test "stands: ten thousand seeded random pairs agree with the slow version" {
+    let state: u64 = 12345
+    let hits: u64 = 0
+    for _ in 0..10000 {
+        state = step(state)
+        let line_len = (state / 65536) % 31
+        let line = ""
+        for _ in 0..line_len {
+            state = step(state)
+            line.push(token(state))
+        }
+        state = step(state)
+        let name_len = 1 + (state / 65536) % 6
+        let name = ""
+        for _ in 0..name_len {
+            state = step(state)
+            name.push(token(state))
+        }
+        let got = stands(line, name)
+        assert got == stands_slow(line, name)
+        if got {
+            hits = hits + 1
+        }
+    }
+    assert hits > 0
+    assert hits < 10000
+}
+
+test "stands: an empty name stands nowhere" {
+    assert !stands("abc", "")
+    assert !stands("", "")
+    assert !stands("", "a")
+    assert stands("abc", "b")
+}
+
+test "stands: a non-ASCII name stands in its line" {
+    assert stands("café au lait", "é")
+    assert stands("café au lait", "au")
+    assert !stands("café au lait", "tea")
+}

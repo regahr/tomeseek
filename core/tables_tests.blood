@@ -1,0 +1,59 @@
+namespace tome_core
+
+test "tables: accented lowercase letters give plain letters" {
+    assert plain_letter(0xE9) == "e"
+    assert plain_letter(0xE5) == "a"
+    assert plain_letter(0xF6) == "o"
+    assert plain_letter(0xF8) == "o"
+    assert plain_letter(0x142) == "l"
+    assert plain_letter(0xF1) == "n"
+    assert plain_letter(0xE7) == "c"
+    assert plain_letter(0x111) == "d"
+}
+
+test "tables: special letters give their plain spelling" {
+    assert plain_letter(0xDF) == "ss"
+    assert plain_letter(0xE6) == "ae"
+    assert plain_letter(0x153) == "oe"
+    assert plain_letter(0xFE) == "th"
+    assert plain_letter(0x219) == "s"
+    assert plain_letter(0x21B) == "t"
+}
+
+test "tables: plain letters and other code points give empty" {
+    assert plain_letter(0x61) == ""
+    assert plain_letter(0x7A) == ""
+    assert plain_letter(0x4E2D) == ""
+    assert plain_letter(0xF7) == ""
+}
+
+test "tables: a bare front or back matter word is matter" {
+    assert is_matter("preface")
+    assert is_matter("table of contents")
+    assert is_matter("kunci jawaban")
+    assert is_matter("目次")
+    assert is_matter("literaturverzeichnis")
+}
+
+test "tables: a matter word with one short token is matter" {
+    assert is_matter("appendix a")
+    assert is_matter("answers 2")
+    assert is_matter("index a")
+    assert is_matter("answer key a2")
+    assert is_matter("目次 2")
+    assert is_matter("daftar isi 12")
+}
+
+test "tables: appendix with a short token is matter" {
+    assert is_matter("appendix abc")
+    assert is_matter("appendix 12")
+}
+
+test "tables: index numbers and other plain names are not matter" {
+    assert !is_matter("index numbers")
+    assert !is_matter("notes from a small island")
+    assert !is_matter("index 1234")
+    assert !is_matter("chapter 2")
+    assert !is_matter("appendix abcd")
+    assert !is_matter("")
+}

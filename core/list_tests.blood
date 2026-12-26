@@ -1,0 +1,206 @@
+namespace tome_core
+
+// Helpers for the list rule. A chapter entry has no label; a labelled entry gives "label<TAB>title".
+fn ent(label: str, title: str) -> Entry {
+    Entry { label: label.clone(), title: title.clone(), level: 0 }
+}
+
+fn ch(title: str) -> Entry {
+    Entry { label: "", title: title.clone(), level: 0 }
+}
+
+fn plain(titles: [str]) -> Vec<Entry> {
+    let v: Vec<Entry> = []
+    for t in titles {
+        v.push(ch(t))
+    }
+    v
+}
+
+fn shown(lines: Vec<str>) -> str {
+    std.text.join(lines, "|")
+}
+
+test "list: an accepted list gives its exact lines and marks" {
+    let v: Vec<Entry> = []
+    v.push(ch("Preface"))
+    v.push(ent("1", "Alpha"))
+    v.push(ent("2", "Beta"))
+    v.push(ent("3", "Gamma"))
+    v.push(ent("4", "Delta"))
+    v.push(ent("5", "Epsilon"))
+    let j = judge(v, 0)
+    assert j.why == ""
+    assert shown(j.lines) == "Preface|1\tAlpha|2\tBeta|3\tGamma|4\tDelta|5\tEpsilon"
+    assert j.marks == "xccccc"
+}
+
+test "list: four chapter lines are refused and five are accepted" {
+    let four = judge(plain(["Alpha", "Beta", "Gamma", "Delta"]), 0)
+    assert four.why == "too few chapter lines"
+    let five = judge(plain(["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]), 0)
+    assert five.why == ""
+}
+
+test "list: 200 chapter lines are accepted and 201 are refused" {
+    let ok: Vec<Entry> = []
+    for i: u64 in 1..201 {
+        ok.push(ch("Topic $i"))
+    }
+    let a = judge(ok, 0)
+    assert a.why == ""
+    assert a.lines.len() == 200
+
+    let many: Vec<Entry> = []
+    for i: u64 in 1..202 {
+        many.push(ch("Topic $i"))
+    }
+    assert judge(many, 0).why == "too many chapter lines"
+}
+
+test "list: five lines with only four different names are refused" {
+    let j = judge(plain(["Alpha", "Beta", "Gamma", "Delta", "Beta"]), 0)
+    assert j.why == "fewer than 5 different names"
+}
+
+test "list: four of five chapter lines with two letters together are enough" {
+    let j = judge(plain(["Alpha", "Beta", "Gamma", "Delta", "E. F."]), 0)
+    assert j.why == ""
+}
+
+test "list: three of five chapter lines with two letters together are refused" {
+    let j = judge(plain(["Alpha", "Beta", "Gamma", "D. E.", "F. G."]), 0)
+    assert j.why == "lines without words"
+}
+
+test "list: five lines without words are refused" {
+    let j = judge(plain(["A. B.", "C. D.", "E. F.", "G. H.", "I. J."]), 0)
+    assert j.why == "lines without words"
+}
+
+test "list: a title with -- between names is split into one line each, and a last -- is cut" {
+    let j = judge(plain(["Alpha -- Beta", "Gamma", "Delta", "Epsilon", "Zeta --"]), 0)
+    assert j.why == ""
+    assert shown(j.lines) == "Alpha|Beta|Gamma|Delta|Epsilon|Zeta"
+    assert j.marks == "cccccc"
+}
+
+test "list: a number before its name gives the label of the line" {
+    let v: Vec<Entry> = []
+    v.push(ent("", "1"))
+    v.push(ent("", "Alpha"))
+    v.push(ent("", "2"))
+    v.push(ent("", "Beta"))
+    v.push(ent("", "3"))
+    v.push(ent("", "Gamma"))
+    v.push(ent("", "4"))
+    v.push(ent("", "Delta"))
+    v.push(ent("", "5"))
+    v.push(ent("", "Epsilon"))
+    let j = judge(v, 0)
+    assert j.why == ""
+    assert shown(j.lines) == "1\tAlpha|2\tBeta|3\tGamma|4\tDelta|5\tEpsilon"
+}
+
+test "list: volume numbers in place of chapters are refused" {
+    let j = judge(plain(["Vol. 1 Alpha", "Vol. 2 Beta", "t. 3 Gamma", "Band 4 Delta", "Vol. 5 Epsilon"]), 0)
+    assert j.why == "volume numbers in place of chapters"
+}
+
+test "list: two volume-like lines of five are accepted" {
+    let j = judge(plain(["Vol. 1 Alpha", "Beta", "Gamma", "Delta", "Band 2 Epsilon"]), 0)
+    assert j.why == ""
+    assert shown(j.lines) == "Vol. 1 Alpha|Beta|Gamma|Delta|Band 2 Epsilon"
+}
+
+test "list: 450 pages for five names is accepted and 455 is refused" {
+    let a = judge(plain(["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]), 450)
+    assert a.why == ""
+    let b = judge(plain(["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]), 455)
+    assert b.why == "too many pages for each name"
+}
+
+test "list: zero pages is ignored" {
+    let j = judge(plain(["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]), 0)
+    assert j.why == ""
+}
+
+test "list: page numbers in place of names are refused" {
+    let v: Vec<Entry> = []
+    v.push(ent("1. The start", "19"))
+    v.push(ent("2. Next", "23"))
+    v.push(ent("3. More", "31"))
+    v.push(ent("4. Again", "42"))
+    v.push(ent("5. End", "57"))
+    let j = judge(v, 0)
+    assert j.why == "page numbers in place of names"
+}
+
+test "list: part lines are marked p and the rest are chapters" {
+    let v: Vec<Entry> = []
+    v.push(ch("PART I. Two Systems"))
+    v.push(ch("Alpha"))
+    v.push(ch("Beta"))
+    v.push(ch("Gamma"))
+    v.push(ch("Delta"))
+    v.push(ch("Part II"))
+    v.push(ch("Epsilon"))
+    let j = judge(v, 0)
+    assert j.why == ""
+    assert j.marks == "pccccpc"
+}
+
+test "list: front and back matter names are marked x" {
+    let v = plain(["Alpha", "Beta", "Gamma", "Delta", "Epsilon"])
+    for t in ["Preface", "Foreword", "Contents", "Index", "Glossary", "Bibliography", "References", "Notes", "Acknowledgments", "Dedication", "Appendix", "Frontmatter", "Backmatter", "Exercise Solutions", "Appendix A Tables", "Appendix 2 Data"] {
+        v.push(ch(t))
+    }
+    let j = judge(v, 0)
+    assert j.why == ""
+    let marks = "ccccc"
+    for _ in 0..16 {
+        marks.push("x")
+    }
+    assert j.marks == marks
+}
+
+test "list: Index numbers is a chapter" {
+    let j = judge(plain(["Alpha", "Beta", "Gamma", "Delta", "Index numbers"]), 0)
+    assert j.why == ""
+    assert j.marks == "ccccc"
+}
+
+test "list: 1984 and 12 Rules of Play stay names" {
+    let j = judge(plain(["1984", "12 Rules of Play", "Alpha", "Beta", "Gamma"]), 0)
+    assert j.why == ""
+    assert shown(j.lines) == "1984|12 Rules of Play|Alpha|Beta|Gamma"
+}
+
+test "list: cut splits a label from a name" {
+    let a = cut("1\tThe start")
+    assert a.label == "1"
+    assert a.name == "The start"
+    let b = cut("Chapter 3. Cutting")
+    assert b.label == "Chapter 3"
+    assert b.name == "Cutting"
+    let c = cut("4. Planing")
+    assert c.label == "4"
+    assert c.name == "Planing"
+}
+
+test "list: cut keeps names that start with a number whole" {
+    assert cut("World War 2").name == "World War 2"
+    assert cut("World War 2").label == ""
+    assert cut("1984").name == "1984"
+    assert cut("1984").label == ""
+    assert cut("12 Rules of Play").name == "12 Rules of Play"
+    assert cut("12 Rules of Play").label == ""
+    assert cut("70-85miles per week").name == "70-85miles per week"
+    assert cut("70-85miles per week").label == ""
+}
+
+test "list: cut drops dots, leaders and a trailing dash" {
+    assert cut("Many marathons.").name == "Many marathons"
+    assert cut("Dawn ...... 45").name == "Dawn"
+    assert cut("Ending --").name == "Ending"
+}

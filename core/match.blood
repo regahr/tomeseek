@@ -1,0 +1,143 @@
+namespace tome_core
+
+/// What the look-up needs of one record.
+pub struct Rec {
+    pub number: u64 = 0
+    pub work: str = ""
+    pub title: str = ""
+    pub writer: str = ""
+    pub year: u64 = 0
+    pub lang: str = ""
+    pub k_full: str = ""
+    pub k_main: str = ""
+    pub has_parts: bool = false
+}
+
+/// What the person typed. `writer` is empty when none was typed.
+pub struct Ask {
+    pub title: str
+    pub writer: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum Level { Same, Near, No }
+
+priv fn word_set(k: str) -> Set<str> {
+    let s = Set.new<str>()
+    for w in k.split(" ") { if w.len() > 0 { let _ = s.insert(w.clone()) } }
+    s
+}
+
+/// A record about a different book has a word that the typed title does not have.
+priv fn about_a_book(k: str, typed: str) -> bool {
+    let hay = " $k "
+    let asked = " $typed "
+    for w in ["summary", "workbook", "study guide", "exam prep", "analysis", "solutions", "exercises", "answer key", "teacher", "teachers", "audio", "cd"] {
+        let one = " $w "
+        if hay.contains(one) && !asked.contains(one) { return true }
+    }
+    false
+}
+
+priv fn writer_fits(typed: str, record: str) -> bool {
+    let have = Set.new<str>()
+    for w in name_words(record) { let _ = have.insert(w.clone()) }
+    for s in surnames(typed) { if have.contains(s) { return true } }
+    false
+}
+
+/// Which level of the rule "Which record fits?" this record has for this question.
+pub fn level(ask: Ask, rec: Rec) -> Level {
+    let full = key(ask.title)
+    let main = main_key(ask.title)
+    if full.len() == 0 { return .No }
+    let typed_writer = ask.writer.len() > 0
+    if typed_writer && rec.writer.len() > 0 && !writer_fits(ask.writer, rec.writer) { return .No }
+    if about_a_book(rec.k_full, full) { return .No }
+    let same_numbers = numbers(main) == numbers(rec.k_main) || full == rec.k_full
+    if typed_writer && rec.writer.len() == 0 {
+        return if full == rec.k_full { .Same } else { .No }
+    }
+    let equal = full == rec.k_full || (main == rec.k_main && (typed_writer || main == full))
+    if equal && same_numbers { return .Same }
+    if !typed_writer || !same_numbers { return .No }
+    let typed = word_set(full)
+    let have = word_set(rec.k_main)
+    let present: u64 = 0
+    for w in typed.items_view() { if have.contains(w) { present += 1 } }
+    if present * 10 >= typed.len() * 8 && rec.k_main.split(" ").len() <= typed.len() * 2 { .Near } else { .No }
+}
+
+/// The typed words that the title of the record does not have.
+pub fn missing_words(ask: Ask, rec: Rec) -> Vec<str> {
+    let have = word_set(rec.k_full)
+    let out: Vec<str> = []
+    for w in key(ask.title).split(" ") {
+        if w.len() > 0 && !have.contains(w) { out.push(w.clone()) }
+    }
+    out
+}
+
+priv fn root(mut up: Vec<u64>, at: u64) -> u64 {
+    let i = at
+    while up[i] != i {
+        up[i] = up[up[i]]
+        i = up[i]
+    }
+    i
+}
+
+priv fn join(mut up: Vec<u64>, mut seen: Map<str, u64>, k: str, i: u64) {
+    if seen.lookup(k) is .Some(other) {
+        let a = root(mut up, i)
+        let b = root(mut up, other)
+        if a != b { up[a] = b }
+    } else {
+        seen.insert(k.clone(), i)
+    }
+}
+
+/// Groups of indexes of `recs` that are one book: the same work, or a common surname and an equal key.
+pub fn books(recs: [Rec]) -> Vec<Vec<u64>> {
+    let up: Vec<u64> = []
+    for i in 0..recs.len() { up.push(i) }
+    // At most a few hundred records reach this place, thus a plain Map is sufficient.
+    let seen = Map.new<str, u64>()
+    for i in 0..recs.len() {
+        if recs[i].work.len() > 0 { join(mut up, mut seen, "w:${recs[i].work}", i) }
+        for s in surnames(recs[i].writer) { join(mut up, mut seen, "s:$s:${recs[i].k_main}", i) }
+    }
+    let out: Vec<Vec<u64>> = []
+    let place = Map.new<u64, u64>()
+    for i in 0..recs.len() {
+        let r = root(mut up, i)
+        if place.lookup(r) is .Some(at) {
+            out[at].push(i)
+        } else {
+            place.insert(r, out.len())
+            out.push([i])
+        }
+    }
+    out
+}
+
+/// The place of a record in the order of editions. The smaller one wins.
+priv fn better(a_same: bool, a: Rec, b_same: bool, b: Rec) -> bool {
+    if a_same != b_same { return a_same }
+    if (a.lang == "eng") != (b.lang == "eng") { return a.lang == "eng" }
+    if a.year != b.year { return a.year > b.year }
+    if a.has_parts != b.has_parts { return a.has_parts }
+    a.number < b.number
+}
+
+/// The edition to show, out of `group` (not empty): same title, then English, the newest year,
+/// marked parts, the lowest record number.
+pub fn best(ask: Ask, recs: [Rec], group: [u64]) -> u64 {
+    let at = group[0]
+    let at_same = level(ask, recs[at]) == .Same
+    for i in group {
+        let same = level(ask, recs[i]) == .Same
+        if better(same, recs[i], at_same, recs[at]) { at = i; at_same = same }
+    }
+    at
+}

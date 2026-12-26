@@ -1,0 +1,143 @@
+namespace tome_core
+
+/// True for a character that must never reach a terminal or a saved line: control signs,
+/// line and direction signs, and the byte order mark.
+priv fn unsafe_sign(c: u32) -> bool {
+    c < 32 || (c >= 127 && c <= 159) || (c >= 0x200B && c <= 0x200F) || (c >= 0x2028 && c <= 0x202E) ||
+        (c >= 0x2060 && c <= 0x2069) || c == 0xFEFF
+}
+
+/// Text from outside, made safe to keep and to print: control and direction signs become spaces.
+pub fn clean(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if unsafe_sign(c) { out.push(" ") } else { out.push_char(std.text.Char(c)) }
+    }
+    out.trim().clone()
+}
+
+/// The words of a text: lowercase, accents gone, `&` is "and", apostrophes gone, all other
+/// signs divide the words.
+pub fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = ""
+    for c in s.chars() {
+        // Apostrophes and the separate accent signs go away with no space.
+        if c == 39 || c == 0x2018 || c == 0x2019 || c == 0x02BC || c == 96 || (c >= 0x0300 && c <= 0x036F) { continue }
+        if c == 38 {
+            if cur.len() > 0 { out.push(cur.clone()); cur.clear() }
+            out.push("and")
+            continue
+        }
+        let low = std.text.lower_char(std.text.Char(c))
+        let plain = plain_letter(low)
+        if plain.len() > 0 {
+            cur.push(plain)
+        } else if std.text.is_alphanumeric(low) {
+            cur.push_char(low)
+        } else if cur.len() > 0 {
+            out.push(cur.clone())
+            cur.clear()
+        }
+    }
+    if cur.len() > 0 { out.push(move cur) }
+    out
+}
+
+/// The look-up key of a text (docs/rules.md): its words, without a first "the", "a" or "an".
+pub fn key(s: str) -> str {
+    let w = words(s)
+    let from: u64 = if w.len() > 1 && (w[0] == "the" || w[0] == "a" || w[0] == "an") { 1 } else { 0 }
+    let out = ""
+    for i in from..w.len() {
+        if i > from { out.push(" ") }
+        out.push(w[i])
+    }
+    out
+}
+
+/// Key of the title and the subtitle.
+pub fn full_key(title: str, subtitle: str) -> str {
+    if subtitle.len() == 0 { return key(title) }
+    key("$title $subtitle")
+}
+
+/// Key of the title before the first `:`, `(` or `;`.
+pub fn main_key(title: str) -> str {
+    let b: [u8] = title
+    let end: u64 = b.len()
+    for i in 0..b.len() {
+        if b[i] == ':' || b[i] == '(' || b[i] == ';' { end = i; break }
+    }
+    key(title[0..end])
+}
+
+priv fn name_end(w: str) -> bool { w == "jr" || w == "sr" || w == "ii" || w == "iii" || w == "iv" || w == "phd" || w == "md" }
+
+/// The surnames that a typed writer names: the last word of each name.
+pub fn surnames(writer: str) -> Vec<str> {
+    let w = words(writer.replace(";", " and ").replace(",", " and "))
+    let out: Vec<str> = []
+    let last = ""
+    for x in w {
+        if x == "and" {
+            if last.len() > 0 { out.push(last.clone()); last.clear() }
+        } else if !name_end(x) {
+            last = x.clone()
+        }
+    }
+    if last.len() > 0 { out.push(move last) }
+    out
+}
+
+/// Every word of a record's writer field, as keys.
+pub fn name_words(writer: str) -> Vec<str> { words(writer) }
+
+/// The words of a key that are numbers, in order, with a space after each.
+pub fn numbers(k: str) -> str {
+    let out = ""
+    for w in k.split(" ") {
+        if is_digits(w) { out.push(w); out.push(" ") }
+    }
+    out
+}
+
+pub fn is_digits(s: str) -> bool {
+    if s.len() == 0 { return false }
+    for b in std.bytes.of_str(s) { if b < '0' || b > '9' { return false } }
+    true
+}
+
+/// An ISBN with 10 or 13 digits, as 13 digits. Spaces and hyphens are permitted.
+pub fn isbn13(s: str) -> Option<str> {
+    let digits: Vec<u8> = []
+    for b in std.bytes.of_str(s) {
+        if b == '-' || b == ' ' { continue }
+        if digits.len() >= 13 { return .None }
+        if b >= '0' && b <= '9' { digits.push(b) }
+        else if (b == 'X' || b == 'x') && digits.len() == 9 { digits.push('X') }
+        else { return .None }
+    }
+    if digits.len() == 13 {
+        for d in digits { if d == 'X' { return .None } }
+        return .Some(std.text.from_utf8_lossy(digits.view_of()))
+    }
+    if digits.len() != 10 { return .None }
+    let out: Vec<u8> = ['9', '7', '8']
+    for i in 0..9u64 {
+        if digits[i] == 'X' { return .None }
+        out.push(digits[i])
+    }
+    let sum: u64 = 0
+    for i in 0..12u64 {
+        let v = (out[i] - '0').to_u64()
+        sum += if i % 2 == 0 { v } else { v * 3 }
+    }
+    out.push('0' + ((10 - sum % 10) % 10).to_u8())
+    .Some(std.text.from_utf8_lossy(out.view_of()))
+}
+
+/// True when every byte of `name` stands in `line`, at one place. An empty name stands nowhere.
+pub fn stands(line: str, name: str) -> bool {
+    name.len() > 0 && line.contains(name)
+}

@@ -1,0 +1,276 @@
+namespace tome_core
+
+/// The plain ASCII letters of a lowercase Latin letter with a mark or in a special form. "" for any other code point.
+pub fn plain_letter(c: u32) -> str {
+    match c {
+        0xDF => "ss",
+        x if x >= 0xE0 && x <= 0xE5 => "a",
+        0xE6 => "ae",
+        0xE7 => "c",
+        x if x >= 0xE8 && x <= 0xEB => "e",
+        x if x >= 0xEC && x <= 0xEF => "i",
+        0xF0 => "d",
+        0xF1 => "n",
+        x if x >= 0xF2 && x <= 0xF6 => "o",
+        0xF8 => "o",
+        x if x >= 0xF9 && x <= 0xFC => "u",
+        0xFD => "y",
+        0xFE => "th",
+        0xFF => "y",
+        0x101 => "a",
+        0x103 => "a",
+        0x105 => "a",
+        0x107 => "c",
+        0x109 => "c",
+        0x10B => "c",
+        0x10D => "c",
+        0x10F => "d",
+        0x111 => "d",
+        0x113 => "e",
+        0x115 => "e",
+        0x117 => "e",
+        0x119 => "e",
+        0x11B => "e",
+        0x11D => "g",
+        0x11F => "g",
+        0x121 => "g",
+        0x123 => "g",
+        0x125 => "h",
+        0x127 => "h",
+        0x129 => "i",
+        0x12B => "i",
+        0x12D => "i",
+        0x12F => "i",
+        0x131 => "i",
+        0x133 => "ij",
+        0x135 => "j",
+        0x137 => "k",
+        0x13A => "l",
+        0x13C => "l",
+        0x13E => "l",
+        0x140 => "l",
+        0x142 => "l",
+        0x144 => "n",
+        0x146 => "n",
+        0x148 => "n",
+        0x149 => "n",
+        0x14B => "n",
+        0x14D => "o",
+        0x14F => "o",
+        0x151 => "o",
+        0x153 => "oe",
+        0x155 => "r",
+        0x157 => "r",
+        0x159 => "r",
+        0x15B => "s",
+        0x15D => "s",
+        0x15F => "s",
+        0x161 => "s",
+        0x163 => "t",
+        0x165 => "t",
+        0x167 => "t",
+        0x169 => "u",
+        0x16B => "u",
+        0x16D => "u",
+        0x16F => "u",
+        0x171 => "u",
+        0x173 => "u",
+        0x175 => "w",
+        0x177 => "y",
+        0x17A => "z",
+        0x17C => "z",
+        0x17E => "z",
+        0x17F => "s",
+        0x219 => "s",
+        0x21B => "t",
+        _ => "",
+    }
+}
+
+/// True for a lowercase ASCII letter, given as a byte value.
+fn is_lower(b: u64) -> bool {
+    b >= 97 && b <= 122
+}
+
+/// True for an ASCII digit, given as a byte value.
+fn is_digit(b: u64) -> bool {
+    b >= 48 && b <= 57
+}
+
+/// One lowercase letter.
+fn one_letter(t: str) -> bool {
+    t.len() == 1 && is_lower(t.byte(0).to_u64())
+}
+
+/// One to three lowercase letters.
+fn letters_1_3(t: str) -> bool {
+    let n = t.len()
+    if n < 1 || n > 3 {
+        return false
+    }
+    for i in 0..n {
+        if !is_lower(t.byte(i).to_u64()) {
+            return false
+        }
+    }
+    true
+}
+
+/// One to three digits.
+fn digits_1_3(t: str) -> bool {
+    let n = t.len()
+    if n < 1 || n > 3 {
+        return false
+    }
+    for i in 0..n {
+        if !is_digit(t.byte(i).to_u64()) {
+            return false
+        }
+    }
+    true
+}
+
+/// Any number of digits, at least one.
+fn all_digits(t: str) -> bool {
+    let n = t.len()
+    if n < 1 {
+        return false
+    }
+    for i in 0..n {
+        if !is_digit(t.byte(i).to_u64()) {
+            return false
+        }
+    }
+    true
+}
+
+/// A letter then one to three digits, such as a2.
+fn letter_digits(t: str) -> bool {
+    let n = t.len()
+    if n < 2 || n > 4 {
+        return false
+    }
+    if !is_lower(t.byte(0).to_u64()) {
+        return false
+    }
+    for i in 1..n {
+        if !is_digit(t.byte(i).to_u64()) {
+            return false
+        }
+    }
+    true
+}
+
+/// The one short token that may follow a front or back matter word.
+fn short_tail(t: str) -> bool {
+    one_letter(t) || digits_1_3(t) || letter_digits(t)
+}
+
+/// True for a normalized name that is one front or back matter word, without accents.
+fn is_word(k: str) -> bool {
+    match k {
+        "preface" => true,
+        "foreword" => true,
+        "contents" => true,
+        "table of contents" => true,
+        "index" => true,
+        "glossary" => true,
+        "bibliography" => true,
+        "references" => true,
+        "further reading" => true,
+        "acknowledgement" => true,
+        "acknowledgements" => true,
+        "acknowledgment" => true,
+        "acknowledgments" => true,
+        "dedication" => true,
+        "copyright" => true,
+        "credits" => true,
+        "about the author" => true,
+        "about the authors" => true,
+        "about this book" => true,
+        "answers" => true,
+        "answer" => true,
+        "answer key" => true,
+        "answer keys" => true,
+        "answers and explanations" => true,
+        "exercise solutions" => true,
+        "appendix" => true,
+        "appendices" => true,
+        "notes" => true,
+        "colophon" => true,
+        "title page" => true,
+        "cover" => true,
+        "list of figures" => true,
+        "list of tables" => true,
+        "list of abbreviations" => true,
+        "list of illustrations" => true,
+        "photo credits" => true,
+        "audioscript" => true,
+        "audioscripts" => true,
+        "tapescript" => true,
+        "tapescripts" => true,
+        "frontmatter" => true,
+        "backmatter" => true,
+        "front matter" => true,
+        "back matter" => true,
+        "kata pengantar" => true,
+        "prakata" => true,
+        "daftar isi" => true,
+        "daftar pustaka" => true,
+        "daftar gambar" => true,
+        "daftar tabel" => true,
+        "indeks" => true,
+        "glosarium" => true,
+        "lampiran" => true,
+        "kunci jawaban" => true,
+        "tentang penulis" => true,
+        "ucapan terima kasih" => true,
+        "目次" => true,
+        "まえがき" => true,
+        "はじめに" => true,
+        "序文" => true,
+        "あとがき" => true,
+        "おわりに" => true,
+        "索引" => true,
+        "さくいん" => true,
+        "付録" => true,
+        "解答" => true,
+        "解答と解説" => true,
+        "参考文献" => true,
+        "謝辞" => true,
+        "用語集" => true,
+        "奥付" => true,
+        "vorwort" => true,
+        "inhalt" => true,
+        "inhaltsverzeichnis" => true,
+        "anhang" => true,
+        "register" => true,
+        "literaturverzeichnis" => true,
+        "table des matieres" => true,
+        "annexe" => true,
+        "annexes" => true,
+        "prefacio" => true,
+        "prologo" => true,
+        "indice" => true,
+        "apendice" => true,
+        _ => false,
+    }
+}
+
+/// True when a normalized name is front or back matter: one such word, alone or followed by one short token,
+/// or "appendix" followed by one token of letters or digits.
+pub fn is_matter(k: str) -> bool {
+    if is_word(k) {
+        return true
+    }
+    let parts = k.split(" ")
+    let n = parts.len()
+    if n == 2 && parts[0] == "appendix" && (letters_1_3(parts[1]) || all_digits(parts[1])) {
+        return true
+    }
+    if n < 2 {
+        return false
+    }
+    let head = std.text.join(parts.slice(0, n - 1), " ")
+    is_word(head) && short_tail(parts[n - 1])
+}

@@ -1,0 +1,54 @@
+namespace tome_core
+
+// Made-up records, one set for each step of the order of editions.
+
+fn rec(number: u64, title: str, year: u64, lang: str, has_parts: bool) -> Rec {
+    Rec { number, title: title.clone(), writer: "Al Writer", year, lang: lang.clone(), k_full: key(title), k_main: main_key(title), has_parts }
+}
+
+fn all(n: u64) -> Vec<u64> {
+    let v: Vec<u64> = []
+    for i in 0..n { v.push(i) }
+    v
+}
+
+fn winner(typed: str, recs: [Rec]) -> u64 {
+    recs[best(Ask { title: typed.clone(), writer: "Writer" }, recs, all(recs.len()))].number
+}
+
+test "edition: same title before near title" {
+    let recs = [rec(1, "one two three four five extra", 2020, "eng", true), rec(2, "one two three four five", 1990, "", false)]
+    assert winner("one two three four five", recs) == 2
+}
+
+test "edition: English before other languages" {
+    assert winner("sea", [rec(1, "Sea", 2020, "ger", true), rec(2, "Sea", 1990, "eng", false)]) == 2
+}
+
+test "edition: the newest year" {
+    assert winner("sea", [rec(1, "Sea", 1990, "eng", true), rec(2, "Sea", 2020, "eng", false)]) == 2
+}
+
+test "edition: marked parts" {
+    assert winner("sea", [rec(1, "Sea", 2000, "eng", false), rec(2, "Sea", 2000, "eng", true)]) == 2
+}
+
+test "edition: the lowest record number" {
+    assert winner("sea", [rec(9, "Sea", 2000, "eng", true), rec(3, "Sea", 2000, "eng", true), rec(5, "Sea", 2000, "eng", true)]) == 3
+}
+
+test "books: the same work or a common surname and an equal title is one book" {
+    let a = Rec { number: 1, work: "/works/A", title: "Sea", writer: "Al Writer", k_full: "sea", k_main: "sea" }
+    let b = Rec { number: 2, work: "/works/B", title: "Sea", writer: "Bo Writer", k_full: "sea", k_main: "sea" }
+    let c = Rec { number: 3, work: "/works/B", title: "The open sea", writer: "Cy Other", k_full: "open sea", k_main: "open sea" }
+    let d = Rec { number: 4, work: "/works/D", title: "Sea", writer: "Di Stranger", k_full: "sea", k_main: "sea" }
+    assert books([a, b, c, d]).len() == 2
+}
+
+test "level: the writer must fit and numbers must be equal" {
+    let r = rec(1, "Calculus 1", 2000, "eng", false)
+    assert level(Ask { title: "Calculus 1", writer: "Writer" }, r) == .Same
+    assert level(Ask { title: "Calculus 1", writer: "Nobody" }, r) == .No
+    assert level(Ask { title: "Calculus 2", writer: "Writer" }, r) == .No
+    assert level(Ask { title: "Calculus", writer: "Writer" }, r) == .No
+}

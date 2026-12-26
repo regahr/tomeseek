@@ -1,0 +1,230 @@
+namespace tome_core
+
+/// One entry of a record's table of contents, as the pack gives it.
+@derive(std.Json)
+pub struct Entry {
+    pub label: str
+    pub title: str
+    pub level: u64
+}
+
+/// What the list rule says. `why` is empty for an accepted list.
+/// `lines[i]` is a saved line ("label<tab>title" or one text) and `marks` has one letter for each:
+/// `c` chapter, `p` part, `x` front or back matter.
+pub struct Judged {
+    pub why: str
+    pub lines: Vec<str>
+    pub marks: str
+}
+
+/// The label and the name of a saved line. Both are cuts of the line.
+pub struct Cut {
+    pub label: str
+    pub name: str
+}
+
+priv const MOST_ENTRIES: u64 = 2000
+
+/// The end of a name: no "--", no page number after a row of dots, no dots or spaces.
+priv fn trim_name(s: str) -> str {
+    let t: str = s.trim().clone()
+    while t.ends_with("--") { t = t[0..t.len() - 2].trim().clone() }
+    let b: [u8] = t
+    let end: u64 = b.len()
+    while end > 0 && b[end - 1] >= '0' && b[end - 1] <= '9' { end -= 1 }
+    if end < b.len() {
+        // A page number counts only after three dots or spaces ("…" counts as three).
+        let gap: u64 = 0
+        let at = end
+        while at > 0 {
+            if b[at - 1] == '.' || b[at - 1] == ' ' || b[at - 1] == '_' { gap += 1; at -= 1 }
+            else if at >= 3 && b[at - 3] == 0xE2 && b[at - 2] == 0x80 && b[at - 1] == 0xA6 { gap += 3; at -= 3 }
+            else { break }
+        }
+        if gap >= 3 { end = at } else { end = b.len() }
+    }
+    while end > 0 && (b[end - 1] == '.' || b[end - 1] == ' ') { end -= 1 }
+    t[0..end].clone()
+}
+
+priv fn is_roman(w: str) -> bool {
+    if w.len() == 0 || w.len() > 7 { return false }
+    for c in std.bytes.of_str(w) {
+        if !(c == 'i' || c == 'v' || c == 'x' || c == 'l' || c == 'c') { return false }
+    }
+    true
+}
+
+priv fn is_number(w: str) -> bool {
+    is_digits(w) || is_roman(w) || w == "one" || w == "two" || w == "three" || w == "four" || w == "five" ||
+        w == "six" || w == "seven" || w == "eight" || w == "nine" || w == "ten"
+}
+
+priv fn chapter_word(w: str) -> bool {
+    w == "chapter" || w == "chap" || w == "ch" || w == "lesson" || w == "unit" || w == "lecture"
+}
+
+/// The length of a number at the start of a text with no tab: "4. ", "4) ", "Chapter 3. ".
+/// 0 when the text starts with no such number. A number with no sign after it is part of the name.
+priv fn number_at_start(s: str) -> u64 {
+    let b: [u8] = s
+    let at: u64 = 0
+    let letters: u64 = 0
+    while at < b.len() && ((b[at] >= 'a' && b[at] <= 'z') || (b[at] >= 'A' && b[at] <= 'Z')) { at += 1 }
+    letters = at
+    let worded = false
+    if letters > 0 {
+        let w = key(s[0..letters])
+        if !chapter_word(w) { return 0 }
+        if at < b.len() && b[at] == '.' { at += 1 }
+        if at >= b.len() || b[at] != ' ' { return 0 }
+        at += 1
+        worded = true
+    }
+    let from = at
+    while at < b.len() && ((b[at] >= '0' && b[at] <= '9') || (worded && (b[at] == 'I' || b[at] == 'V' || b[at] == 'X'))) { at += 1 }
+    if at == from || at >= b.len() { return 0 }
+    let signed = b[at] == '.' || b[at] == ')' || b[at] == ':'
+    if signed { at += 1 } else if !worded { return 0 }
+    if at >= b.len() || b[at] != ' ' { return 0 }
+    at
+}
+
+pub fn cut(line: str) -> Cut {
+    let tab: u64 = line.find("\t") ?? line.len()
+    if tab < line.len() {
+        return Cut { label: trim_name(line[0..tab]), name: trim_name(line[tab + 1..line.len()]) }
+    }
+    let t: str = line.trim().clone()
+    let n = number_at_start(t)
+    if n > 0 && trim_name(t[n..t.len()]).len() > 0 {
+        let label = trim_name(t[0..n])
+        while label.ends_with(":") || label.ends_with(")") { label = label[0..label.len() - 1].clone() }
+        let name = trim_name(t[n..t.len()])
+        return Cut { label, name }
+    }
+    Cut { label: "", name: trim_name(t) }
+}
+
+priv struct Piece {
+    label: str
+    title: str
+}
+
+/// An entry with more than one name between "--" marks is divided.
+priv fn pieces(label: str, title: str, mut out: Vec<Piece>) {
+    let from_title = title.len() > 0
+    let text: str = if from_title { title.clone() } else { label.clone() }
+    if !text.contains("--") { out.push(Piece { label: label.clone(), title: title.clone() }); return }
+    let first = true
+    for part in text.split("--") {
+        let p: str = part.trim().clone()
+        if p.len() == 0 { continue }
+        if from_title {
+            out.push(Piece { label: if first { label.clone() } else { "" }, title: move p })
+        } else {
+            out.push(Piece { label: "", title: move p })
+        }
+        first = false
+    }
+}
+
+/// "Appendix" and a letter or a number, with any text after it.
+priv fn an_appendix(name: str) -> bool {
+    let w = words(name)
+    if w.len() < 2 || w[0] != "appendix" { return false }
+    let t: [u8] = w[1]
+    w[1].len() == 1 || is_number(w[1]) || (t.len() <= 3 && t[1] >= '0' && t[1] <= '9')
+}
+
+/// A line that is only a number: the label of the next line. A number with four digits, such as
+/// "1984", is a name.
+priv fn only_number(t: str) -> bool {
+    let w = words(t)
+    (w.len() == 1 && w[0].len() <= 3 && is_digits(w[0])) || (w.len() == 2 && chapter_word(w[0]) && is_number(w[1]))
+}
+
+priv fn has_word(s: str) -> bool {
+    let run: u64 = 0
+    for c in s.chars() {
+        if std.text.is_alphabetic(std.text.Char(c)) { run += 1; if run >= 2 { return true } } else { run = 0 }
+    }
+    false
+}
+
+priv fn volume_word(w: str) -> bool {
+    w == "v" || w == "vol" || w == "volume" || w == "bd" || w == "band" || w == "t" || w == "tome" || w == "pt" ||
+        w == "kn" || w == "teil" || w == "tomo" || w == "cz" || w == "deel" || w == "del"
+}
+
+priv fn part_word(w: str) -> bool { w == "part" || w == "section" || w == "book" || w == "volume" }
+
+priv fn refused(why: str) -> Judged { Judged { why: why.clone(), lines: [], marks: "" } }
+
+/// The list rule: is this a list of chapters? `pages` is 0 when not known.
+pub fn judge(entries: [Entry], pages: u64) -> Judged {
+    if entries.len() > MOST_ENTRIES { return refused("too many chapter lines") }
+    // Some records have the name in the label and a page number in the title.
+    let paged: u64 = 0
+    let parts: Vec<Piece> = []
+    for e in entries {
+        let label = clean(e.label)
+        let title = clean(e.title)
+        if is_digits(title) && has_word(label) { paged += 1 }
+        pieces(label, title, mut parts)
+    }
+    if paged > 0 && paged * 2 >= entries.len() { return refused("page numbers in place of names") }
+
+    let lines: Vec<str> = []
+    let waiting = ""
+    for p in parts {
+        if p.label.len() == 0 && only_number(p.title) { waiting = p.title.clone(); continue }
+        let label: str = if p.label.len() == 0 { waiting.clone() } else { p.label.clone() }
+        waiting.clear()
+        if label.len() > 0 && p.title.len() > 0 { lines.push("$label\t${p.title}") }
+        else if p.title.len() > 0 { lines.push(p.title.clone()) }
+        else if label.len() > 0 { lines.push(label) }
+    }
+
+    // 0 chapter, 1 part by its words, 2 front or back matter.
+    let kinds: Vec<u8> = []
+    let other_chapters = false
+    for line in lines {
+        let c = cut(line)
+        let k = key(c.name)
+        let all = words(line)
+        let kind: u8 = if k.len() == 0 || is_matter(k) || is_matter(key(c.label)) || an_appendix(c.name) { 2 }
+            else if all.len() >= 2 && part_word(all[0]) && is_number(all[1]) { 1 }
+            else { 0 }
+        if kind == 0 { other_chapters = true }
+        kinds.push(kind)
+    }
+
+    let marks = ""
+    let chapters: u64 = 0
+    let with_words: u64 = 0
+    let printed: u64 = 0
+    let volumes: u64 = 0
+    let names = Set.new<str>()
+    for i in 0..lines.len() {
+        let kind = kinds[i]
+        if kind == 2 { marks.push("x"); continue }
+        printed += 1
+        let all = words(lines[i])
+        if all.len() >= 2 && volume_word(all[0]) && is_number(all[1]) { volumes += 1 }
+        if kind == 1 && other_chapters { marks.push("p"); continue }
+        marks.push("c")
+        chapters += 1
+        let c = cut(lines[i])
+        if has_word(c.name) { with_words += 1 }
+        let _ = names.insert(key(c.name))
+    }
+
+    if volumes > 0 && volumes * 2 >= printed { return refused("volume numbers in place of chapters") }
+    if chapters < 5 { return refused("too few chapter lines") }
+    if chapters > 200 { return refused("too many chapter lines") }
+    if names.len() < 5 { return refused("fewer than 5 different names") }
+    if with_words * 5 < chapters * 4 { return refused("lines without words") }
+    if pages > 90 * chapters { return refused("too many pages for each name") }
+    Judged { why: "", lines, marks }
+}

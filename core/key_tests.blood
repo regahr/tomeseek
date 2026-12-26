@@ -1,0 +1,116 @@
+namespace tome_core
+
+test "key: lowercases" {
+    assert key("HELLO World") == "hello world"
+}
+
+test "key: accents become plain letters" {
+    assert key("Gérov Ångelm Łódź Søvin") == "gerov angelm lodz sovin"
+}
+
+test "key: ampersand becomes and" {
+    assert key("Saws & Planes") == "saws and planes"
+}
+
+test "key: apostrophes go away, straight and curly" {
+    assert key("Ottar’s Men's") == "ottars mens"
+}
+
+test "key: other signs become one space and the ends are trimmed" {
+    assert key("  Scikit-Learn,  (2nd)! ") == "scikit learn 2nd"
+}
+
+test "key: one leading the, a or an is removed" {
+    assert key("The Art") == "art"
+    assert key("A Walk") == "walk"
+    assert key("An Ode") == "ode"
+    assert key("The The Book") == "the book"
+}
+
+test "key: theory stays and a lone the stays" {
+    assert key("Theory") == "theory"
+    assert key("The") == "the"
+}
+
+test "key: non-Latin letters stay" {
+    assert key("Ана Каренина") == "ана каренина"
+}
+
+test "key: only signs give an empty key" {
+    assert key("???") == ""
+    assert key("??? Dawn") == "dawn"
+}
+
+test "key: main_key cuts at a colon" {
+    assert main_key("Deep Water: A Guide") == "deep water"
+}
+
+test "key: main_key cuts at a parenthesis" {
+    assert main_key("Deep Water (Revised)") == "deep water"
+}
+
+test "key: main_key cuts at a semicolon" {
+    assert main_key("Deep Water; A Guide") == "deep water"
+}
+
+test "key: full_key joins the title and the subtitle" {
+    assert full_key("Russian", "An Essential Grammar") == "russian an essential grammar"
+    assert full_key("Russian", "") == "russian"
+}
+
+test "key: surnames of one writer" {
+    let v = surnames("Pieter Kolmarr")
+    assert v.len() == 1
+    assert v.contains("kolmarr")
+}
+
+test "key: surnames of two writers joined by and" {
+    let v = surnames("Lorvin and Dasko")
+    assert v.contains("lorvin")
+    assert v.contains("dasko")
+}
+
+test "key: surnames of two writers joined by semicolon or ampersand" {
+    let a = surnames("A Quillon; B Varney")
+    assert a.contains("quillon")
+    assert a.contains("varney")
+    let b = surnames("Quillon & Varney")
+    assert b.contains("quillon")
+    assert b.contains("varney")
+}
+
+test "key: surnames of nothing is empty" {
+    assert surnames("").len() == 0
+    assert surnames("Pieter Kolmarr").len() == 1
+}
+
+test "key: name_words gives every word of the writer field" {
+    let v = name_words("Mira Tolland; Bo Ferrik")
+    assert v.contains("mira")
+    assert v.contains("tolland")
+    assert v.contains("bo")
+    assert v.contains("ferrik")
+}
+
+test "key: isbn13 of a hyphenated 10-digit ISBN" {
+    assert isbn13("1-234-56789-7").unwrap_or("none") == "9781234567897"
+}
+
+test "key: isbn13 of a hyphenated 13-digit ISBN" {
+    assert isbn13("978-1-234-56789-7").unwrap_or("none") == "9781234567897"
+}
+
+test "key: isbn13 of a 10-digit ISBN with X" {
+    assert isbn13("080442957X").unwrap_or("none") == "9780804429573"
+}
+
+test "key: isbn13 refuses short, empty and letter-only text" {
+    assert isbn13("12345").is_none()
+    assert isbn13("").is_none()
+    assert isbn13("abcdefghij").is_none()
+    assert isbn13("1-234-56789-7").is_some()
+}
+
+test "key: clean replaces newline, tab, escape and right-to-left override by one space" {
+    assert clean("  a\nb\tc\u{1b}d\u{202E}e  ") == "a b c d e"
+}
