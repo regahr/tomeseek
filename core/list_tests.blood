@@ -249,3 +249,24 @@ test "list: essays with their writers after a slash are chapters" {
     let j = judge(plain(["Water and the city / Ana Vell", "Roads of the old north / Ivo Brann", "A garden in winter / Mia Holt", "Letters from a ferry / Per Aas", "The last mill / Liv Dunn"]), 0, "")
     assert j.why == ""
 }
+
+test "list: a writer behind a double dash is no chapter" {
+    let j = judge(plain(["Lean work -- Mira Tolland", "Managing change -- Mira Tolland", "Saving water -- Mira Tolland", "Better buildings -- Bo Ferrik", "Small power -- Mira Tolland"]), 0, "Mira Tolland; Bo Ferrik")
+    assert j.why == ""
+    assert shown(j.lines) == "Lean work|Managing change|Saving water|Better buildings|Small power"
+}
+
+test "list: a writer in the title field leaves the label as the name" {
+    let v: Vec<Entry> = []
+    for story in ["The corridor", "The crystal grave", "Under the town", "The dark paths", "The last game"] {
+        v.push(ent(story, "Mira Tolland"))
+    }
+    let j = judge(v, 0, "Mira Tolland")
+    assert j.why == ""
+    assert shown(j.lines) == "The corridor|The crystal grave|Under the town|The dark paths|The last game"
+}
+
+test "list: subjects with one word each and a person after the slash are chapters" {
+    let j = judge(plain(["Marathi / Ana Vell", "Sinhala / Ivo Brann", "Hindi / Mia Holt", "Punjabi / Per Aas", "Urdu / Liv Dunn"]), 0, "")
+    assert j.why == ""
+}

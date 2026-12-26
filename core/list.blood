@@ -111,15 +111,16 @@ priv struct Piece {
     title: str
 }
 
-/// An entry with more than one name between "--" marks is divided.
-priv fn pieces(label: str, title: str, mut out: Vec<Piece>) {
+/// An entry with more than one name between "--" marks is divided. A part that is only the name
+/// of a writer of the record ("Lean work -- Mira Tolland") is no name of a chapter and goes away.
+priv fn pieces(label: str, title: str, writers: Set<str>, mut out: Vec<Piece>) {
     let from_title = title.len() > 0
     let text: str = if from_title { title.clone() } else { label.clone() }
     if !text.contains("--") { out.push(Piece { label: label.clone(), title: title.clone() }); return }
     let first = true
     for part in text.split("--") {
         let p: str = part.trim().clone()
-        if p.len() == 0 { continue }
+        if p.len() == 0 || writers.contains(name_key(p)) { continue }
         if from_title {
             out.push(Piece { label: if first { label.clone() } else { "" }, title: move p })
         } else {
@@ -187,6 +188,11 @@ priv fn refused(why: str) -> Judged { Judged { why: why.clone(), lines: [], mark
 /// The list rule: is this a list of chapters? `pages` is 0 when not known.
 pub fn judge(entries: [Entry], pages: u64, writer: str) -> Judged {
     if entries.len() > MOST_ENTRIES { return refused("too many chapter lines") }
+    let writers = Set.new<str>()
+    for w in writer.split(";") {
+        let k = name_key(w)
+        if k.len() > 0 { let _ = writers.insert(k) }
+    }
     // Some records have the name in the label and a page number in the title.
     let paged: u64 = 0
     let parts: Vec<Piece> = []
@@ -194,7 +200,9 @@ pub fn judge(entries: [Entry], pages: u64, writer: str) -> Judged {
         let label = clean(e.label)
         let title = clean(e.title)
         if is_digits(title) && has_word(label) { paged += 1 }
-        pieces(label, title, mut parts)
+        // Some records have the name in the label and its writer in the title.
+        if has_word(label) && !only_number(label) && writers.contains(name_key(title)) { title.clear() }
+        pieces(label, title, writers, mut parts)
     }
     if paged > 0 && paged * 2 >= entries.len() { return refused("page numbers in place of names") }
 
@@ -229,15 +237,12 @@ pub fn judge(entries: [Entry], pages: u64, writer: str) -> Judged {
     let printed: u64 = 0
     let volumes: u64 = 0
     let names = Set.new<str>()
-    let writers = Set.new<str>()
-    for w in writer.split(";") {
-        let k = name_key(w)
-        if k.len() > 0 { let _ = writers.insert(k) }
-    }
     let by_writers: u64 = 0
-    // "Essays / Ana Vell": the lines with a slash and the words that stand before the slash.
+    // "Essays / Ana Vell": the lines with a slash, the words that stand before the slash, and in
+    // how many of these lines each word stands.
     let slashed: u64 = 0
-    let before = Set.new<str>()
+    let short_before: u64 = 0
+    let before = Map.new<str, u64>()
     for i in 0..lines.len() {
         let kind = kinds[i]
         if kind == 2 { marks.push("x"); continue }
@@ -252,8 +257,13 @@ pub fn judge(entries: [Entry], pages: u64, writer: str) -> Judged {
         if writers.contains(name_key(c.name)) { by_writers += 1 }
         if c.name.contains(" / ") {
             slashed += 1
-            let parts = c.name.split(" / ")
-            for w in words(parts[0]) { let _ = before.insert(w.clone()) }
+            let halves = c.name.split(" / ")
+            let head = words(halves[0])
+            if head.len() <= 4 { short_before += 1 }
+            let once = Set.new<str>()
+            for w in head {
+                if w.len() >= 4 && once.insert(w.clone()) { before.insert(w.clone(), (before.lookup(w) ?? 0) + 1) }
+            }
         }
         let _ = names.insert(key(c.name))
     }
@@ -262,8 +272,12 @@ pub fn judge(entries: [Entry], pages: u64, writer: str) -> Judged {
     if chapters < 5 { return refused("too few chapter lines") }
     if chapters > 200 { return refused("too many chapter lines") }
     if by_writers * 2 >= chapters { return refused("writer names in place of names") }
-    // Titles of essays have many different words. The volumes of collected works have few.
-    if slashed * 2 >= chapters && before.len() <= slashed { return refused("volumes of collected works in place of chapters") }
+    // The volumes of collected works have short titles that say the same word again and again.
+    if slashed * 2 >= chapters && short_before == slashed {
+        let most: u64 = 0
+        for (_, n) in before.entries() { most = std.num.max(most, n) }
+        if most * 2 >= slashed { return refused("volumes of collected works in place of chapters") }
+    }
     if names.len() < 5 { return refused("fewer than 5 different names") }
     if names.len() * 2 < chapters { return refused("most names are repeats") }
     if with_words * 5 < chapters * 4 { return refused("lines without words") }

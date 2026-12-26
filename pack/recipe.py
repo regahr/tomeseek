@@ -33,6 +33,17 @@ NUMBER_WORDS = (
     r"\b(chapter|chap|ch|part|pt|volume|vol|v|book|section|unit|lesson|page|pages|p|pp|"
     r"t|bd|band|tome|teil|tomo|no|disc|cd|[ivxl]+|[0-9]+)\b"
 )
+# A recording or a film is no book. Three fields of the record itself can say so. Publisher and
+# subject fields are not used: a book about rap or a publisher of records is no recording.
+# 1: the format of the record ("audio cd", "[sound recording]", "dvd"), when it names no paper form.
+AV_FORMAT = (r"(sound ?recording|video ?recording|videocassette|videodisc|phonodisc|phonocassette|filmstrip|"
+             r"audio|\bdvd\b|\bvhs\b|compact disc|\blp\b|\bmp3\b|^\W*cd\W*$|^\W*cassette)")
+PAPER_FORMAT = r"(paper|hard|soft|spiral|binding|bound)"
+# 2: the extent starts with a count of discs or cassettes ("1 audio disc"). "250 p. + 1 disc" is a book.
+AV_EXTENT = (r"^\W*([0-9]+|one|two|three)?\s*(audio ?discs?|sound ?discs?|video ?discs?|compact discs?|"
+             r"audio ?cassettes?|sound ?cassettes?|video ?cassettes?|videorecording)")
+# 3: the title, the subtitle or the edition name carries the library mark for a recording.
+AV_TITLE = r"\[\s*(sound|video) ?recording"
 NOT_A_BOOK = r"(?i)\b(audio|audiobook|audiocd|cd|mp3|cassette|compact disc|sound recording)\b"
 
 
@@ -132,6 +143,14 @@ def step_siblings(c, work):
            or k_main(title) in (select k from toc_titles)""")
 
 
+def step_formats(c, work):
+    """What kind of thing each record with a list is, from the record itself."""
+    c.execute("create or replace temp table toc_keys as select key k from '%s/toc/*.parquet'" % work)
+    per_shard(c, work, "editions", "fmt", """
+        select key,physical_format,pagination,physical_dimensions,publishers,subjects,genres
+        from %s where key in (select k from toc_keys)""")
+
+
 def step_sibling_names(c, work):
     """Writers of sibling editions that the first two name files do not have."""
     extra_w = os.path.join(work, "sib_works.parquet")
@@ -191,6 +210,7 @@ def step_pack(c, work, out_dir):
         qualify row_number() over (partition by key order by publish_date desc nulls last) = 1
         """ % (work, NUMBER_WORDS))
     log("good", c.execute("select count(*) from good").fetchone()[0])
+    remove_recordings(c, work)
     writers_table(c, work, "gw", "select key,author_keys,work_keys from good")
 
     log("sibling editions")
@@ -252,6 +272,28 @@ def step_pack(c, work, out_dir):
     log("pack", lines, "lines")
 
 
+def remove_recordings(c, work):
+    """Takes recordings and films out of the records. Keeps what it removed for a check by hand."""
+    c.execute("""create or replace temp table kind as
+        select key,
+          bool_or(regexp_matches(lower(coalesce(physical_format,'')), '%s')
+                  and not regexp_matches(lower(coalesce(physical_format,'')), '%s')) as by_format,
+          bool_or(regexp_matches(lower(coalesce(pagination,'')), '%s')) as by_extent,
+          any_value(physical_format) as physical_format, any_value(pagination) as pagination
+        from '%s/fmt/*.parquet' group by key""" % (AV_FORMAT, PAPER_FORMAT, AV_EXTENT, work))
+    c.execute("""create or replace temp table removed as
+        select g.key, g.title, g.table_of_contents as toc, k.physical_format, k.pagination,
+          coalesce(k.by_format, false) as by_format, coalesce(k.by_extent, false) as by_extent,
+          regexp_matches(lower(coalesce(g.title,'')||' '||coalesce(g.subtitle,'')), '%s') as by_title
+        from good g left join kind k on k.key = g.key""" % AV_TITLE)
+    c.execute("delete from removed where not (by_format or by_extent or by_title)")
+    for signal in ("by_format", "by_extent", "by_title"):
+        log("recordings", signal, c.execute("select count(*) from removed where %s" % signal).fetchone()[0])
+    log("recordings removed", c.execute("select count(*) from removed").fetchone()[0])
+    c.execute("copy removed to '%s/removed_recordings.parquet' (compression zstd)" % work)
+    c.execute("delete from good where key in (select key from removed)")
+
+
 def clean(value):
     """A text field with no control characters and no broken code points."""
     if value is None:
@@ -296,14 +338,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--work", required=True, help="folder for the downloads")
     ap.add_argument("--out", required=True, help="folder for the pack")
-    ap.add_argument("--steps", default="toc,names,siblings,sibnames,pack")
+    ap.add_argument("--steps", default="toc,names,siblings,sibnames,formats,pack")
     args = ap.parse_args()
     work = os.path.abspath(args.work)
     if "'" in work + args.out:
         sys.exit("The folder names must not contain a quote mark.")
     os.makedirs(work, exist_ok=True)
     c = connect(work)
-    steps = {"toc": step_toc, "names": step_names, "siblings": step_siblings, "sibnames": step_sibling_names}
+    steps = {"toc": step_toc, "names": step_names, "siblings": step_siblings, "sibnames": step_sibling_names, "formats": step_formats}
     for name in args.steps.split(","):
         log("step", name)
         if name == "pack":
