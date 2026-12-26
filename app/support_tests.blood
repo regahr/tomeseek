@@ -1,0 +1,125 @@
+namespace tomeseek
+
+// Made-up books and writers. Nothing here is from a real catalogue.
+
+@derive(std.Json)
+struct TRec {
+    pub key: str
+    pub work: str = ""
+    pub title: str
+    pub subtitle: str = ""
+    pub writer: str = ""
+    pub year: u64 = 0
+    pub edition: str = ""
+    pub lang: str = "eng"
+    pub pages: u64 = 0
+    pub isbn: Vec<str> = []
+    pub years: Vec<u64> = []
+    pub editions: u64 = 1
+    pub toc: Vec<tome_core.Entry> = []
+}
+
+/// Entries from "label|title" texts. A text without `|` is a title.
+fn toc(lines: [str]) -> Vec<tome_core.Entry> {
+    let out: Vec<tome_core.Entry> = []
+    for line in lines {
+        let parts = line.split("|")
+        if parts.len() == 2 {
+            out.push(tome_core.Entry { label: parts[0].clone(), title: parts[1].clone(), level: 0 })
+        } else {
+            out.push(tome_core.Entry { label: "", title: line.clone(), level: 0 })
+        }
+    }
+    out
+}
+
+fn plain_toc() -> Vec<tome_core.Entry> {
+    toc(["Elements of training", "Food and water", "Balance and rest", "Extra training", "Race day plans", "Marathon training on 70-85miles per week", "Many marathons."])
+}
+
+fn pack_lines(recs: [TRec]) -> str {
+    let text = ""
+    for r in recs {
+        text.push(std.json.encode(r))
+        text.push("\n")
+    }
+    text
+}
+
+fn hex(d: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in d { out.push_hex(b.to_u64(), 2, std.enc.Case.Lower) }
+    out.to_str() ?? ""
+}
+
+/// Writes `name`.jsonl.gz and its manifest into `dir`. `lines` is the count the manifest names.
+fn write_pack(dir: str, name: str, text: str, lines: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let gz = std.compress.gzip.compress(std.bytes.of_str(text))
+    let sum = std.crypto.sha256(gz.view_of())
+    let manifest = "{\"source\":\"made-up-file\",\"date\":\"2026-02\",\"pack\":\"$name.jsonl.gz\",\"lines\":$lines,\"sha256\":\"${hex(sum)}\"}\n"
+    let path = "$dir/$name.jsonl.gz"
+    std.sys.Fs.write(path, gz)?
+    std.sys.write_text("$dir/$name.manifest.json", manifest)?
+    path
+}
+
+fn base_records() -> Vec<TRec> {
+    let v: Vec<TRec> = []
+    v.push(TRec { key: "/books/OL100M", title: "Steady long running", writer: "Ann Strider", year: 2009, edition: "2nd ed.", years: [2009, 2019, 2025], toc: plain_toc() })
+    v.push(TRec { key: "/books/OL110M", title: "Full dive", writer: "Gail Goodwin", year: 2001, toc: plain_toc() })
+    v.push(TRec { key: "/books/OL111M", title: "Full dive", writer: "Mo Mikvah", year: 1996, toc: plain_toc() })
+    v.push(TRec { key: "/books/OL200M", title: "Little cell biology", writer: "Bruce Albers", year: 2009, toc: toc(["Small cells", "Little genes", "Tiny proteins", "Small walls", "Little signals"]) })
+    v.push(TRec { key: "/books/OL300M", work: "/works/OL3W", title: "Big biology of the cell", writer: "Jo Keys; Bruce Albers", year: 2008, toc: toc(["Cells and genomes", "Cell chemistry", "Proteins", "Chromosomes", "Repair of DNA", "Tables: The genetic code."]) })
+    v.push(TRec { key: "/books/OL250M", work: "/works/OL3W", title: "Big biology of the cell", writer: "Bruce Albers", year: 2008, toc: toc(["Cells and genomes", "Cell chemistry", "Proteins", "Chromosomes", "Repair of DNA", "Tables: The genetic code."]) })
+    v.push(TRec { key: "/books/OL400M", title: "Slow thought", writer: "Dana Kahn", year: 2012, isbn: ["9780000000019"], toc: toc(["Introduction|3", "1. The characters of the story|19", "2. Attention and effort|31", "3. The lazy controller|39", "4. Cognitive ease|59", "5. Anchors|119", "6. Frames|363"]) })
+    v.push(TRec { key: "/books/OL410M", title: "Slow thought", writer: "Dana Kahn", year: 2011, years: [2011, 2016], toc: toc(["1|The characters", "2|Attention", "3|The lazy controller", "4|Cognitive ease", "5|Anchors"]) })
+    v.push(TRec { key: "/books/OL420M", title: "Slow thought", writer: "Dana Kahn", year: 2013, years: [2011, 2016, 2017], toc: toc(["Introduction", "PART I. Two Systems", "1|The characters", "2|Attention", "3|The lazy controller", "PART II. Choices", "4|Cognitive ease", "5|Anchors", "Conclusions", "Appendix A: Judgment", "Notes", "Acknowledgments", "Index"]) })
+    v.push(TRec { key: "/books/OL430M", title: "Slow thought", writer: "Dana Kahn", year: 2013, lang: "", toc: toc(["One thing", "Two things", "Three things", "Four things", "Five things"]) })
+    v.push(TRec { key: "/books/OL500M", title: "Hands-On Making with Saws and Planes: Concepts and Tools to Build Things", writer: "Aurore Gérant", year: 2017, toc: toc(["Preface|", "Part I|The Basics of Saws", "Chapter 1|The Saw Landscape", "Chapter 2|End-to-End Project", "Chapter 3|Cutting", "Part II|Planes and More", "Chapter 4|Planing Wood", "Chapter 5|Joining", "A.|Exercise Solutions", "B.|Project Checklist", "Index|"]) })
+    v.push(TRec { key: "/books/OL600M", title: "Olaf's running formula", writer: "Jack Olaf", year: 2005, isbn: ["1234567897"], toc: plain_toc() })
+    v.push(TRec { key: "/books/OL700M", title: "Crafting toys", writer: "Robert Nyman", year: 2021, toc: toc(["Frontmatter|", "Dedication|", "I.|Welcome", "1.|Introduction", "2.|A Map of the Shop", "3.|Wood", "II.|Small Toys", "4.|Blocks", "5.|Wheels", "Backmatter|", "A1.|Appendix I: Glue Table"]) })
+    for i in 0..12u64 {
+        v.push(TRec { key: "/books/OL${800 + i}M", title: "Poems", writer: "Poet Number$i", year: 1900 + i, toc: toc(["Morning song", "Night song", "River song", "Stone song", "Wind song"]) })
+    }
+    v
+}
+
+/// The made-up records with the keys that `keys` names.
+fn only(keys: [str]) -> Vec<TRec> {
+    let v: Vec<TRec> = []
+    for r in base_records() {
+        for k in keys { if r.key == k { v.push(r.clone()) } }
+    }
+    v
+}
+
+/// A new temporary folder. `done` removes it.
+fn fresh() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let t = std.r#test.TempDir.with_prefix("tomeseek")?
+    std.r#test.TempDir.keep(move t)
+}
+
+fn done(dir: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove_tree(dir)? } catch { std.sys.IoError { .. } => () }
+}
+
+/// A temporary folder with a loaded catalogue of the made-up books.
+fn loaded(recs: [TRec]) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = fresh()?
+    let path = write_pack(dir, "pack", pack_lines(recs), recs.len())?
+    let out = std.bytes.Bytes.new()
+    let code = run(["load", path], "$dir/home", mut out)
+    assert code == 0
+    dir
+}
+
+struct Ran {
+    pub code: u8
+    pub text: str
+}
+
+fn ask(home: str, args: [str]) -> Ran needs { std.sys.Fs, std.sys.Clock } {
+    let out = std.bytes.Bytes.new()
+    let code = run(args, home, mut out)
+    Ran { code, text: out.to_str() ?? "" }
+}

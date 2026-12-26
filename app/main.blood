@@ -1,0 +1,18 @@
+namespace tomeseek
+
+/// The data folder: TOMESEEK_HOME, or .tomeseek in the home folder.
+priv fn data_home() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("TOMESEEK_HOME") is .Some(v) { if v.len() > 0 { return v.clone() } }
+    let base: str = std.sys.Env.var("HOME") ?? "."
+    "$base/.tomeseek"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let out = std.bytes.Bytes.new()
+        let args = std.os.args()
+        let code = run(args.view_of(), data_home(), mut out)
+        try { std.sys.Stdio.write_out(out.view_of())? } catch { std.sys.IoError { .. } => () }
+        code
+    }
+}

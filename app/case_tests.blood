@@ -1,0 +1,336 @@
+namespace tomeseek
+
+// One test on a real database file for each case of the test plan, with the case number in its name.
+// Cases 4, 14 and 23 need a person or the full machine.
+
+test "case 01 the right book gives the right names" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        let r = ask("$dir/home", ["chapters", "Steady Long Running", "--by", "Ann Strider"])
+        assert r.code == 0
+        assert r.text.contains("  Elements of training\n")
+        assert r.text.contains("  Many marathons\n")
+        assert r.text.contains("  Marathon training on 70-85miles per week\n")
+        assert r.text.contains("7 names. The record does not number them.")
+        assert r.text.contains("Open Library record OL100M")
+        assert r.text.contains("2009, 2nd ed.")
+        assert r.text.contains("in the file. The web page was not opened.")
+        assert r.text.contains("2019 and 2025")
+        done(dir)
+    }
+}
+
+test "case 02 the same title of a different writer gives no list" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        assert ask("$dir/home", ["chapters", "Full Dive", "--by", "Goodwin"]).code == 0
+        let r = ask("$dir/home", ["chapters", "Full Dive", "--by", "Terry Lane"])
+        assert r.code == 1
+        assert r.text.contains("Not found")
+        assert !r.text.contains("Elements of training")
+        done(dir)
+    }
+}
+
+test "case 03 the same writer with a different newer book does not win" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        assert ask("$dir/home", ["chapters", "Little Cell Biology", "--by", "Albers"]).code == 0
+        let r = ask("$dir/home", ["chapters", "Big Biology of the Cell", "--by", "Bruce Albers"])
+        assert r.code == 0
+        assert r.text.contains("OL250M")
+        assert r.text.contains("  Cells and genomes\n")
+        assert r.text.contains("6 names.")
+        assert !r.text.contains("Small cells")
+        done(dir)
+    }
+}
+
+test "case 05 a book without a list is not found" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        let r = ask("$dir/home", ["chapters", "Designing Heavy Applications", "--by", "Martin Klepp"])
+        assert r.code == 1
+        assert r.text.contains("Not found")
+        assert r.text.contains("Open Library file, February 2026")
+        assert r.text.contains("tomeseek chapters --isbn")
+        done(dir)
+    }
+}
+
+test "case 06 a stopped load does not damage the old catalogue" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        let home = "$dir/home"
+        let before = ask(home, ["chapters", "Steady Long Running", "--by", "Ann Strider"])
+        // What a killed load leaves behind.
+        std.sys.write_text("$home/catalogue.new.db", "half a database")?
+        std.sys.write_text("$home/catalogue.new.db-journal", "half a journal")?
+        let after = ask(home, ["chapters", "Steady Long Running", "--by", "Ann Strider"])
+        assert after.code == 0
+        assert after.text == before.text
+        assert ask(home, ["load", "$dir/pack.jsonl.gz"]).code == 0
+        assert !std.sys.Fs.exists("$home/catalogue.new.db")?
+        assert !std.sys.Fs.exists("$home/catalogue.new.db-journal")?
+        assert ask(home, ["chapters", "Steady Long Running", "--by", "Ann Strider"]).text == before.text
+        done(dir)
+    }
+}
+
+test "case 07 a list that is not a list of chapters is not shown" {
+    provide { std.sys.Host } {
+        let dir = loaded(only(["/books/OL400M"]))?
+        let r = ask("$dir/home", ["chapters", "--isbn", "9780000000019"])
+        assert r.code == 1
+        assert r.text.contains("not a list of chapters")
+        assert !r.text.contains("characters of the story")
+        assert !r.text.contains("119")
+        done(dir)
+    }
+}
+
+test "case 08 a near title gives the old edition with a note" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        let r = ask("$dir/home", ["chapters", "Hands-On Making with Saws, Drills and Planes", "--by", "Aurore Gérant"])
+        assert r.code == 0
+        assert r.text.contains("OL500M")
+        assert r.text.contains("The Basics of Saws")
+        assert r.text.contains("The Saw Landscape")
+        assert r.text.contains("Project Checklist")
+        assert !r.text.contains("Preface")
+        assert !r.text.contains("Exercise Solutions")
+        assert !r.text.contains("Index")
+        assert r.text.contains("6 names.")
+        assert r.text.contains("different title")
+        assert r.text.contains("\"drills\"")
+        done(dir)
+    }
+}
+
+test "case 09 of many editions the newest good one wins with its parts" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        let r = ask("$dir/home", ["chapters", "Slow Thought", "--by", "Dana Kahn"])
+        assert r.code == 0
+        assert r.text.contains("OL420M")
+        assert r.text.contains("PART I. Two Systems")
+        assert r.text.contains("PART II. Choices")
+        assert r.text.contains("7 names.")
+        assert r.text.contains("Introduction")
+        assert r.text.contains("Conclusions")
+        assert !r.text.contains("Appendix")
+        assert !r.text.contains("Notes")
+        assert !r.text.contains("Acknowledgments")
+        assert r.text.contains("2016 and 2017")
+        done(dir)
+    }
+}
+
+test "case 10 without a writer many books give a choice" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        let r = ask("$dir/home", ["chapters", "Full Dive"])
+        assert r.code == 4
+        assert r.text.contains("Gail Goodwin")
+        assert r.text.contains("Mo Mikvah")
+        assert r.text.contains("2001")
+        assert !r.text.contains("Elements of training")
+        done(dir)
+    }
+}
+
+test "case 11 a damaged pack changes nothing" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        let home = "$dir/home"
+        let before = ask(home, ["chapters", "Steady Long Running", "--by", "Ann Strider"])
+        let bytes = std.sys.Fs.read("$dir/pack.jsonl.gz")?
+        bytes.push('x')
+        std.sys.Fs.write("$dir/copy.jsonl.gz", bytes)?
+        let manifest = std.sys.Fs.read_text("$dir/pack.manifest.json")?
+        std.sys.write_text("$dir/copy.manifest.json", manifest)?
+        let l = ask(home, ["load", "$dir/copy.jsonl.gz"])
+        assert l.code == 3
+        assert l.text.contains("not the file that the manifest names")
+        assert ask(home, ["chapters", "Steady Long Running", "--by", "Ann Strider"]).text == before.text
+        done(dir)
+    }
+}
+
+fn many(n: u64) -> Vec<TRec> {
+    let v: Vec<TRec> = []
+    for i in 0..n {
+        v.push(TRec { key: "/books/OL${5000 + i}M", title: "Made up book $i", writer: "Writer Number$i", year: 2000, toc: plain_toc() })
+    }
+    v
+}
+
+fn broken_text(good: u64, bad: u64) -> str {
+    let text = pack_lines(many(good))
+    for _ in 0..bad { text.push("{ this is not a record\n") }
+    text
+}
+
+test "case 12 a few broken lines are counted and many stop the load" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        let home = "$dir/home"
+        let one = write_pack(dir, "one", broken_text(199, 1), 200)?
+        let many_bad = write_pack(dir, "many", broken_text(190, 10), 200)?
+        let a = ask(home, ["load", one])
+        assert a.code == 0
+        assert a.text.contains("1 line was not readable")
+        let b = ask(home, ["load", many_bad])
+        assert b.code == 3
+        assert b.text.contains("broken lines")
+        assert ask(home, ["chapters", "Made up book 198", "--by", "Number198"]).code == 0
+        done(dir)
+    }
+}
+
+test "case 13 the time command measures look-ups" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        let r = ask("$dir/home", ["time", "--look-ups", "20"])
+        assert r.code == 0
+        assert r.text.contains("20 look-ups")
+        assert r.text.contains("worst")
+        assert r.text.contains("lists")
+        done(dir)
+    }
+}
+
+test "case 15 the counts of a load agree" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        let recs = base_records()
+        let n = recs.len()
+        let path = write_pack(dir, "pack", pack_lines(recs), n)?
+        let r = ask("$dir/home", ["load", path])
+        assert r.code == 0
+        assert r.text.contains("lines read: $n\n")
+        assert r.text.contains("lists accepted: ${n - 1}\n")
+        assert r.text.contains("lists refused: 1\n")
+        assert r.text.contains("broken lines: 0\n")
+        assert r.text.contains("page numbers in place of names: 1\n")
+        done(dir)
+    }
+}
+
+test "case 16 an ISBN with 10 or 13 digits gives the same book" {
+    provide { std.sys.Host } {
+        let dir = loaded(only(["/books/OL600M"]))?
+        let a = ask("$dir/home", ["chapters", "--isbn", "1234567897"])
+        let b = ask("$dir/home", ["chapters", "--isbn", "978-1-234-56789-7"])
+        assert a.code == 0
+        assert a.text.contains("OL600M")
+        assert a.text == b.text
+        done(dir)
+    }
+}
+
+test "case 17 accents capitals and signs do not change the answer" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        let a = ask("$dir/home", ["chapters", "OLAF’S RUNNING FORMULA", "--by", "olaf"])
+        assert a.code == 0
+        assert a.text.contains("OL600M")
+        let b = ask("$dir/home", ["chapters", "hands on making with saws drills & planes", "--by", "gerant"])
+        assert b.code == 0
+        assert b.text.contains("OL500M")
+        done(dir)
+    }
+}
+
+test "case 18 without a writer one book gives the list" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        let r = ask("$dir/home", ["chapters", "Crafting Toys"])
+        assert r.code == 0
+        assert r.text.contains("Robert Nyman")
+        assert r.text.contains("Welcome")
+        assert r.text.contains("Small Toys")
+        assert !r.text.contains("Dedication")
+        assert !r.text.contains("Appendix")
+        assert !r.text.contains("newer")
+        assert !r.text.contains("also names editions")
+        assert r.text.contains("7 names.")
+        assert r.text.contains("go from 1 to 5 with no gap")
+        done(dir)
+    }
+}
+
+test "case 19 the form for a program has the same facts" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        let a = ask("$dir/home", ["chapters", "Steady Long Running", "--by", "Ann Strider", "--json"])
+        assert a.code == 0
+        assert a.text.contains("\"found\":true")
+        assert a.text.contains("\"how\":\"file\"")
+        assert a.text.contains("\"seen_on\":\"2026-02\"")
+        assert a.text.contains("https://openlibrary.org/books/OL100M")
+        assert a.text.contains("\"name\":\"Many marathons\"")
+        let b = ask("$dir/home", ["chapters", "No Such Book", "--json"])
+        assert b.code == 1
+        assert b.text.contains("\"found\":false")
+        assert !b.text.contains("\"name\"")
+        done(dir)
+    }
+}
+
+test "case 20 a very common title stays short" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        let r = ask("$dir/home", ["chapters", "Poems"])
+        assert r.code == 4
+        assert r.text.contains("  10  ")
+        assert !r.text.contains("  11  ")
+        assert r.text.contains("There are more")
+        done(dir)
+    }
+}
+
+test "case 21 without a catalogue the tool says what to do" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        let r = ask("$dir/empty", ["chapters", "Steady Long Running", "--by", "Ann Strider"])
+        assert r.code == 3
+        assert r.text.contains("no catalogue")
+        assert r.text.contains("tomeseek load")
+        assert !r.text.contains("Error")
+        done(dir)
+    }
+}
+
+test "case 22 a second load gives the same result" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        let home = "$dir/home"
+        let first = ask(home, ["load", "$dir/pack.jsonl.gz"])
+        let answer = ask(home, ["chapters", "Slow Thought", "--by", "Dana Kahn"])
+        let second = ask(home, ["load", "$dir/pack.jsonl.gz"])
+        assert first.code == 0 && second.code == 0
+        assert first.text == second.text
+        assert ask(home, ["chapters", "Slow Thought", "--by", "Dana Kahn"]).text == answer.text
+        done(dir)
+    }
+}
+
+test "case 24 incorrect use gives help and no guess" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        let home = "$dir/home"
+        for args in [["chapters", ""], ["chapters", "???"]] {
+            let v: Vec<str> = []
+            for a in args { v.push(a.clone()) }
+            let r = ask(home, v)
+            assert r.code == 2
+            assert r.text.contains("Example: tomeseek chapters")
+        }
+        let s = ask(home, ["chapters", "--isbn", "12345"])
+        assert s.code == 2
+        assert s.text.contains("Example: tomeseek chapters")
+        done(dir)
+    }
+}

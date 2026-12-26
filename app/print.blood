@@ -1,0 +1,248 @@
+namespace tomeseek
+
+priv fn month_name(date: str) -> str {
+    let parts = date.split("-")
+    if parts.len() < 2 { return date.clone() }
+    let names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    let m = std.num.parse_u64(parts[1]) ?? 0
+    if m < 1 || m > 12 { return date.clone() }
+    "${names[m - 1]} ${parts[0]}"
+}
+
+/// A part of the head line, with one dot at its end.
+priv fn ended(s: str) -> str {
+    let t: str = s.clone()
+    while t.ends_with(".") { t = t[0..t.len() - 1].clone() }
+    "$t."
+}
+
+priv fn head_line(title: str, subtitle: str, writer: str, year: u64, edition: str) -> str {
+    let full: str = if subtitle.len() > 0 { "$title: $subtitle" } else { title.clone() }
+    let out = ended(full)
+    if writer.len() > 0 { out.push(" ${ended(writer)}") }
+    if year > 0 && edition.len() > 0 { out.push(" $year, ${ended(edition)}") }
+    else if year > 0 { out.push(" $year.") }
+    else if edition.len() > 0 { out.push(" ${ended(edition)}") }
+    out
+}
+
+/// The number of a label: "3", "3." and "Chapter 3" are 3.
+priv fn number_of(label: str) -> Option<u64> {
+    let words = label.split(" ")
+    if words.len() == 0 { return .None }
+    let last: str = words[words.len() - 1].clone()
+    while last.ends_with(".") { last = last[0..last.len() - 1].clone() }
+    if last.len() > 6 || !tome_core.is_digits(last) { return .None }
+    .Some(std.num.parse_u64(last) ?? 0)
+}
+
+/// One line of the answer. `n` is 0 when the line has no number.
+priv struct Row {
+    n: u64
+    mark: str
+    label: str
+    name: str
+}
+
+/// The lines to show. `.None` when a name does not stand on its saved line.
+priv fn rows(text: str, marks: str) -> Option<Vec<Row>> {
+    let kinds: [u8] = marks
+    let out: Vec<Row> = []
+    let at: u64 = 0
+    for line in text.split("\n") {
+        if at >= kinds.len() { return .None }
+        let kind = kinds[at]
+        at += 1
+        if kind == 'x' { continue }
+        let c = tome_core.cut(line)
+        // The last step before the print: each name must stand on its line.
+        if !tome_core.stands(line, c.name) { return .None }
+        out.push(Row { n: number_of(c.label) ?? 0, mark: if kind == 'p' { "p" } else { "c" }, label: c.label.clone(), name: c.name.clone() })
+    }
+    if at != kinds.len() { return .None }
+    .Some(move out)
+}
+
+priv fn count_line(rows: [Row]) -> str {
+    let names: u64 = 0
+    let numbered: u64 = 0
+    let in_order = true
+    for r in rows {
+        if r.mark == "p" { continue }
+        names += 1
+        if r.n > 0 {
+            numbered += 1
+            if r.n != numbered { in_order = false }
+        }
+    }
+    if numbered == 0 { return "$names names. The record does not number them." }
+    if !in_order { return "$names names. The numbers do not go from 1 with no gap." }
+    if numbered == names { return "$names names, numbered 1 to $names with no gap." }
+    "$names names. The numbered ones go from 1 to $numbered with no gap."
+}
+
+priv fn and_list(years: [u64]) -> str {
+    let out = ""
+    for i in 0..years.len() {
+        if i > 0 { out.push(if i + 1 == years.len() { " and " } else { ", " }) }
+        out.push("${years[i]}")
+    }
+    out
+}
+
+@derive(std.Json)
+struct JsonFrom {
+    pub source: str
+    pub address: str
+    pub how: str
+    pub seen_on: str
+    pub origin: str
+}
+
+@derive(std.Json)
+struct JsonLine {
+    pub n: u64
+    pub mark: str
+    pub label: str
+    pub name: str
+}
+
+@derive(std.Json)
+struct JsonList {
+    pub v: u64
+    pub found: bool
+    pub title: str
+    pub subtitle: str
+    pub writer: str
+    pub year: u64
+    pub edition: str
+    pub same_title: bool
+    pub newer_years: Vec<u64>
+    @std.Json(rename: "from")
+    pub came_from: JsonFrom
+    pub lines: Vec<JsonLine>
+}
+
+@derive(std.Json)
+struct JsonNone {
+    pub v: u64
+    pub found: bool
+    pub why: str
+}
+
+@derive(std.Json)
+struct JsonChoice {
+    pub title: str
+    pub writer: str
+    pub year: u64
+}
+
+@derive(std.Json)
+struct JsonChoices {
+    pub v: u64
+    pub found: bool
+    pub why: str
+    pub more: bool
+    pub choices: Vec<JsonChoice>
+}
+
+priv fn print_list(f: tome_store.Found, asked: str, json: bool, mut out: std.bytes.Bytes) -> u8 {
+    let .Some(shown) = rows(f.text, f.marks) else {
+        say(mut out, "Error: a name does not stand on its saved line. No list is shown. Load the catalogue again.")
+        return CANNOT
+    }
+    if json {
+        let lines: Vec<JsonLine> = []
+        for r in shown { lines.push(JsonLine { n: r.n, mark: r.mark.clone(), label: r.label.clone(), name: r.name.clone() }) }
+        say(mut out, std.json.encode(JsonList {
+            v: 1, found: true, title: f.title.clone(), subtitle: f.subtitle.clone(), writer: f.writer.clone(), year: f.year,
+            edition: f.edition.clone(), same_title: f.same_title, newer_years: f.newer_years.clone(),
+            came_from: JsonFrom { source: f.source.clone(), address: f.address.clone(), how: f.how.clone(), seen_on: f.seen_on.clone(), origin: f.origin.clone() },
+            lines,
+        }))
+        return 0
+    }
+    say(mut out, head_line(f.title, f.subtitle, f.writer, f.year, f.edition))
+    say(mut out, "")
+    let numbered = false
+    for r in shown { if r.mark == "c" && r.n > 0 { numbered = true } }
+    for r in shown {
+        if r.mark == "p" {
+            say(mut out, "  ${r.name}")
+        } else if !numbered {
+            say(mut out, "  ${r.name}")
+        } else if r.n > 0 {
+            let pad: str = if r.n < 10 { "  " } else if r.n < 100 { " " } else { "" }
+            say(mut out, "  $pad${r.n}  ${r.name}")
+        } else {
+            say(mut out, "       ${r.name}")
+        }
+    }
+    say(mut out, "")
+    say(mut out, count_line(shown.view_of()))
+    let id = f.address.split("/")
+    say(mut out, "From:  Open Library record ${id[id.len() - 1]}, catalogue file of ${month_name(f.seen_on)}")
+    say(mut out, "       ${f.address}")
+    say(mut out, "Seen:  in the file. The web page was not opened.")
+    if f.newer_years.len() > 0 {
+        say(mut out, "Note:  the catalogue also names editions of ${and_list(f.newer_years.view_of())}. This list is not from them.")
+    }
+    if f.writer.len() == 0 { say(mut out, "Note:  the record names no writer.") }
+    if !f.same_title {
+        say(mut out, "Note:  this record has a different title:")
+        let year: str = if f.year > 0 { " (${f.year})" } else { "" }
+        say(mut out, "       \"${f.title}\"$year")
+        if f.missing_words.len() > 0 {
+            let words = ""
+            for i in 0..f.missing_words.len() {
+                if i > 0 { words.push(", ") }
+                words.push("\"${f.missing_words[i]}\"")
+            }
+            let noun: str = if f.missing_words.len() == 1 { "word" } else { "words" }
+            say(mut out, "       It does not have your $noun $words. It is possible that you have a different edition.")
+        }
+    }
+    0
+}
+
+priv fn print_choices(books: [tome_store.Choice], more: bool, asked: str, json: bool, mut out: std.bytes.Bytes) -> u8 {
+    if json {
+        let choices: Vec<JsonChoice> = []
+        for b in books { choices.push(JsonChoice { title: b.title.clone(), writer: b.writer.clone(), year: b.year }) }
+        say(mut out, std.json.encode(JsonChoices { v: 1, found: false, why: "choice", more, choices }))
+        return CHOICE
+    }
+    say(mut out, "More than one book has this title. Select one:")
+    say(mut out, "")
+    for i in 0..books.len() {
+        let writer: str = if books[i].writer.len() > 0 { books[i].writer.clone() } else { "no writer named" }
+        let year: str = if books[i].year > 0 { " ${books[i].year}" } else { "" }
+        let pad: str = if i + 1 < 10 { " " } else { "" }
+        say(mut out, "  $pad${i + 1}  ${ended(books[i].title)} ${ended(writer)}$year")
+    }
+    say(mut out, "")
+    if more { say(mut out, "There are more books with this title than these.") }
+    say(mut out, "Type the writer: tomeseek chapters \"$asked\" --by \"<writer>\"")
+    CHOICE
+}
+
+priv fn print_none(why: str, home: str, json: bool, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Fs } {
+    if json {
+        say(mut out, std.json.encode(JsonNone { v: 1, found: false, why: why.clone() }))
+        return NOT_FOUND
+    }
+    let date: str = try { tome_store.about(home)?.date } catch { e => return catalogue_trouble(e, mut out) }
+    say(mut out, "Not found.")
+    say(mut out, "")
+    if why == "not-a-list" {
+        say(mut out, "The catalogue has a list for this edition, but it is not a list of chapters.")
+        say(mut out, "")
+    }
+    say(mut out, "Looked at:")
+    let what: str = if why == "not-a-list" { "a list that the tool refuses" } else { "no list for this title and writer" }
+    say(mut out, "  Open Library file, ${month_name(date)}   $what")
+    say(mut out, "")
+    say(mut out, "This does not mean that the book has no chapters.")
+    say(mut out, "You can type the ISBN of your edition: tomeseek chapters --isbn <number>")
+    NOT_FOUND
+}

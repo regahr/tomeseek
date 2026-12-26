@@ -1,0 +1,192 @@
+namespace tomeseek
+
+priv const CANNOT: u8 = 3
+priv const USAGE: u8 = 2
+priv const NOT_FOUND: u8 = 1
+priv const CHOICE: u8 = 4
+
+priv fn say(mut out: std.bytes.Bytes, line: str) {
+    out.push_str(line)
+    out.push_str("\n")
+}
+
+priv fn usage(mut out: std.bytes.Bytes, what: str) -> u8 {
+    say(mut out, what)
+    say(mut out, "Example: tomeseek chapters \"Advanced Marathoning\" --by \"Pete Pfitzinger\"")
+    say(mut out, "         tomeseek chapters --isbn 9780736074605")
+    say(mut out, "         tomeseek load catalogue-2026-02-v1.jsonl.gz")
+    USAGE
+}
+
+/// The words of a command: the free words and the value of each option.
+priv struct Args {
+    free: Vec<str> = []
+    by: str = ""
+    isbn: str = ""
+    has_isbn: bool = false
+    json: bool = false
+    seed: str = ""
+    look_ups: str = ""
+}
+
+priv fn read_args(args: [str]) -> Option<Args> {
+    let a = Args {}
+    let at: u64 = 1
+    while at < args.len() {
+        let w = args[at].clone()
+        if w == "--json" { a.json = true; at += 1; continue }
+        if w == "--by" || w == "--isbn" || w == "--seed" || w == "--look-ups" {
+            if at + 1 >= args.len() { return .None }
+            let v = args[at + 1].clone()
+            if w == "--by" { a.by = v }
+            else if w == "--isbn" { a.isbn = v; a.has_isbn = true }
+            else if w == "--seed" { a.seed = v }
+            else { a.look_ups = v }
+            at += 2
+            continue
+        }
+        if w.starts_with("--") { return .None }
+        a.free.push(w)
+        at += 1
+    }
+    .Some(move a)
+}
+
+/// Runs one command. Puts all printed text into `out` and gives the exit code.
+pub fn run(args: [str], home: str, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Fs, std.sys.Clock } {
+    if args.len() == 0 { return usage(mut out, "Type a command: load, chapters, sample or time.") }
+    let .Some(a) = read_args(args) else { return usage(mut out, "An option is not known or has no value.") }
+    let command = args[0].clone()
+    if command == "chapters" {
+        chapters(a, home, mut out)
+    } else if command == "load" {
+        if a.free.len() != 1 { return usage(mut out, "Name one pack file.") }
+        run_load(a.free[0], home, mut out)
+    } else if command == "sample" {
+        run_sample(a, home, mut out)
+    } else if command == "time" {
+        run_time(a, home, mut out)
+    } else {
+        usage(mut out, "This command is not known.")
+    }
+}
+
+priv fn catalogue_trouble(e: tome_store.CatalogueError, mut out: std.bytes.Bytes) -> u8 {
+    if e is .Missing {
+        say(mut out, "There is no catalogue yet. Load it with: tomeseek load catalogue-2026-02-v1.jsonl.gz")
+    } else if e is .Moved {
+        say(mut out, "The catalogue changed while the tool read it. Type the command again.")
+    } else {
+        say(mut out, "The catalogue is damaged. Load it again with: tomeseek load catalogue-2026-02-v1.jsonl.gz")
+    }
+    CANNOT
+}
+
+priv fn chapters(a: Args, home: str, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Fs } {
+    let asked: str = ""
+    let answer: tome_store.Answer = if a.has_isbn {
+        if a.free.len() > 0 { return usage(mut out, "Type a title or an ISBN, not the two.") }
+        let .Some(isbn) = tome_core.isbn13(a.isbn) else { return usage(mut out, "An ISBN has 10 or 13 digits.") }
+        try { tome_store.by_isbn(home, isbn)? } catch { e => return catalogue_trouble(e, mut out) }
+    } else {
+        if a.free.len() != 1 { return usage(mut out, "Type one title, between quote marks.") }
+        asked = tome_core.clean(a.free[0])
+        if tome_core.key(asked).len() == 0 { return usage(mut out, "The title is empty or has no letters.") }
+        let ask = tome_core.Ask { title: asked.clone(), writer: tome_core.clean(a.by) }
+        try { tome_store.by_title(home, ask)? } catch { e => return catalogue_trouble(e, mut out) }
+    }
+    match answer {
+        .List(f) => print_list(f, asked, a.json, mut out),
+        .Choices { books, more } => print_choices(books, more, asked, a.json, mut out),
+        .NotAList => print_none("not-a-list", home, a.json, mut out),
+        .NotFound => print_none("no-list", home, a.json, mut out),
+    }
+}
+
+priv fn reason_text(r: tome_store.Reason) -> str { "  ${r.why}: ${r.count}" }
+
+priv fn run_load(pack: str, home: str, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Fs, std.sys.Clock } {
+    let report: tome_store.Report = try { tome_store.load(pack, home)? } catch {
+        e => {
+            say(mut out, load_trouble(e))
+            say(mut out, "The catalogue did not change.")
+            return CANNOT
+        }
+    }
+    say(mut out, "lines read: ${report.lines}")
+    say(mut out, "lists accepted: ${report.accepted}")
+    say(mut out, "lists refused: ${report.refused}")
+    for r in report.reasons { say(mut out, reason_text(r)) }
+    say(mut out, "broken lines: ${report.broken}")
+    if report.broken == 1 { say(mut out, "1 line was not readable.") }
+    else if report.broken > 1 { say(mut out, "${report.broken} lines were not readable.") }
+    0
+}
+
+priv fn load_trouble(e: tome_store.LoadError) -> str {
+    match e {
+        .NoPack { path } => "There is no pack file at $path.",
+        .NoManifest { path } => "The manifest of the pack is missing or not readable: $path",
+        .WrongHash => "The pack is not the file that the manifest names (the SHA-256 is different).",
+        .WrongCount { want, got } => "The pack has $got lines and the manifest names $want.",
+        .TooManyBroken { broken, lines } => "Too many broken lines: $broken of $lines lines read. The limit is 1 in 100.",
+        .Busy => "Another load is in progress.",
+        .BadPack => "The pack is not a readable gzip file of records.",
+        .Disk => "The disk refused a write. It is possible that the disk is full.",
+        .Damaged => "The new database did not pass its check.",
+    }
+}
+
+priv fn run_sample(a: Args, home: str, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Fs } {
+    let n = if a.free.len() == 1 { std.num.parse_u64(a.free[0]) ?? 0 } else { 0 }
+    let seed = std.num.parse_u64(a.seed) ?? 0
+    if n == 0 || n > 200 || a.seed.len() == 0 { return usage(mut out, "Type the number of lists (1 to 200) and --seed <number>.") }
+    let found: Vec<tome_store.Found> = try { tome_store.sample(home, n, seed)? } catch { e => return catalogue_trouble(e, mut out) }
+    let text = std.bytes.Bytes.new()
+    for i in 0..found.len() {
+        say(mut text, "#${i + 1}  ${found[i].title}. ${found[i].writer}. ${found[i].address}")
+        let marks: [u8] = found[i].marks
+        let at: u64 = 0
+        for line in found[i].text.split("\n") {
+            let mark = if at < marks.len() && marks[at] == 'p' { "[part]  " } else if at < marks.len() && marks[at] == 'x' { "[matter] " } else { "" }
+            say(mut text, "    $mark${tome_core.cut(line).name}")
+            at += 1
+        }
+        say(mut text, "")
+    }
+    let path = "sample$n.txt"
+    try { std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move text))? } catch {
+        std.sys.IoError { .. } => { say(mut out, "The tool cannot write $path."); return CANNOT },
+    }
+    say(mut out, "Wrote ${found.len()} lists to $path")
+    0
+}
+
+priv fn run_time(a: Args, home: str, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Fs, std.sys.Clock } {
+    let n = std.num.parse_u64(a.look_ups) ?? 0
+    if n == 0 || n > 200 { return usage(mut out, "Type --look-ups <number>, 1 to 200.") }
+    let about: tome_store.About = try { tome_store.about(home)? } catch { e => return catalogue_trouble(e, mut out) }
+    let found: Vec<tome_store.Found> = try { tome_store.sample(home, n, 1)? } catch { e => return catalogue_trouble(e, mut out) }
+    if found.len() == 0 { say(mut out, "The catalogue has no lists."); return CANNOT }
+    let times: Vec<u64> = []
+    let total: u64 = 0
+    let shown: u64 = 0
+    for i in 0..n {
+        let f = found[i % found.len()]
+        // The writer as a person types it: the first name of the record.
+        let first = f.writer.split(";")
+        let writer: str = if first.len() > 0 { first[0].clone() } else { "" }
+        let begun = std.sys.Clock.now()
+        let answer: tome_store.Answer = try { tome_store.by_title(home, tome_core.Ask { title: f.title.clone(), writer })? } catch { e => return catalogue_trouble(e, mut out) }
+        let us = (std.sys.Clock.now() - begun) / 1_000
+        times.push(us)
+        total += us
+        if answer is .List { shown += 1 }
+    }
+    times.sort()
+    say(mut out, "lists in the catalogue: ${about.lists} lists")
+    say(mut out, "last load: ${about.load_ms} ms")
+    say(mut out, "$n look-ups by title and writer, $shown gave a list")
+    say(mut out, "mean ${total / n} us, 95 of 100 under ${times[(n * 95) / 100 - if n * 95 % 100 == 0 { 1 } else { 0 }]} us, worst ${times[n - 1]} us")
+    0
+}
