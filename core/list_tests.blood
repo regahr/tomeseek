@@ -270,3 +270,8 @@ test "list: subjects with one word each and a person after the slash are chapter
     let j = judge(plain(["Marathi / Ana Vell", "Sinhala / Ivo Brann", "Hindi / Mia Holt", "Punjabi / Per Aas", "Urdu / Liv Dunn"]), 0, "")
     assert j.why == ""
 }
+
+test "list: chapters that share a subject word are chapters" {
+    let j = judge(plain(["Stone growth / Ana Vell", "Stone beams / Ivo Brann", "Liquid stone / Mia Holt", "Stone on glass / Per Aas", "Stone in frost / Liv Dunn"]), 0, "")
+    assert j.why == ""
+}

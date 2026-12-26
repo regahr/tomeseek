@@ -183,6 +183,21 @@ priv fn name_key(name: str) -> str {
     std.text.join(w, " ")
 }
 
+/// A word that names a kind of writing and no subject. A title of such words only, before a
+/// slash and a person, is a volume of collected works.
+priv fn general_word(w: str) -> bool {
+    match w {
+        "essays" | "essay" | "studies" | "study" | "works" | "work" | "writings" | "selected" | "collected" | "selections" |
+        "poems" | "poetry" | "prose" | "papers" | "letters" | "stories" | "plays" | "novels" | "speeches" | "articles" |
+        "and" | "of" | "the" |
+        "rasprave" | "ogledi" | "djela" | "i" |
+        "werke" | "schriften" | "gedichte" | "und" |
+        "oeuvres" | "ecrits" | "et" |
+        "obras" | "ensayos" | "poesias" | "y" => true,
+        _ => false,
+    }
+}
+
 priv fn refused(why: str) -> Judged { Judged { why: why.clone(), lines: [], marks: "" } }
 
 /// The list rule: is this a list of chapters? `pages` is 0 when not known.
@@ -238,11 +253,10 @@ pub fn judge(entries: [Entry], pages: u64, writer: str) -> Judged {
     let volumes: u64 = 0
     let names = Set.new<str>()
     let by_writers: u64 = 0
-    // "Essays / Ana Vell": the lines with a slash, the words that stand before the slash, and in
-    // how many of these lines each word stands.
+    // "Essays / Ana Vell": the lines with a slash, and how many of them have only general words
+    // before the slash.
     let slashed: u64 = 0
-    let short_before: u64 = 0
-    let before = Map.new<str, u64>()
+    let general: u64 = 0
     for i in 0..lines.len() {
         let kind = kinds[i]
         if kind == 2 { marks.push("x"); continue }
@@ -259,11 +273,9 @@ pub fn judge(entries: [Entry], pages: u64, writer: str) -> Judged {
             slashed += 1
             let halves = c.name.split(" / ")
             let head = words(halves[0])
-            if head.len() <= 4 { short_before += 1 }
-            let once = Set.new<str>()
-            for w in head {
-                if w.len() >= 4 && once.insert(w.clone()) { before.insert(w.clone(), (before.lookup(w) ?? 0) + 1) }
-            }
+            let only = head.len() > 0
+            for w in head { if !general_word(w) { only = false } }
+            if only { general += 1 }
         }
         let _ = names.insert(key(c.name))
     }
@@ -272,12 +284,7 @@ pub fn judge(entries: [Entry], pages: u64, writer: str) -> Judged {
     if chapters < 5 { return refused("too few chapter lines") }
     if chapters > 200 { return refused("too many chapter lines") }
     if by_writers * 2 >= chapters { return refused("writer names in place of names") }
-    // The volumes of collected works have short titles that say the same word again and again.
-    if slashed * 2 >= chapters && short_before == slashed {
-        let most: u64 = 0
-        for (_, n) in before.entries() { most = std.num.max(most, n) }
-        if most * 2 >= slashed { return refused("volumes of collected works in place of chapters") }
-    }
+    if slashed * 2 >= chapters && general * 2 >= slashed && general > 0 { return refused("volumes of collected works in place of chapters") }
     if names.len() < 5 { return refused("fewer than 5 different names") }
     if names.len() * 2 < chapters { return refused("most names are repeats") }
     if with_words * 5 < chapters * 4 { return refused("lines without words") }

@@ -35,7 +35,7 @@ The list rule decides if a catalogue entry is a list of chapters. The tool appli
    - Fewer than half of the lines are volume lines. A volume line starts with a number in brackets ("[2]"), or with "Bd", "Vol" or "Tomo" (also after numbers, such as "1.-2. Bd."), or with a word such as "Volume" or "Band" and then a number.
    - The pages of the book, divided by the number of chapter lines, are 90 or less. When the page count is not known, this check is skipped.
    - Less than half of the chapter names are the names of the record's writers.
-   - The volumes of collected works are refused: half or more of the lines have the form "title / name", each title before the slash has 4 words at most, and one word of 4 letters or more stands in half of these titles.
+   - The volumes of collected works are refused: half or more of the lines have the form "title / name", and half or more of these titles have only general words such as "essays", "studies" or "selected works" (the list is in `core/list.blood`).
    - At least half of the chapter names are different from each other.
    Before these checks: a list is refused when half or more of its entries have a label with words and a title that is only a number (a page number).
 6. A list that is not accepted goes to the `refused` table with its reason. The load counts each reason.
@@ -53,7 +53,7 @@ These are the reason texts that the load writes, word for word:
 | `fewer than 5 different names` | Fewer than 5 different chapter names. |
 | `lines without words` | Fewer than 4 of 5 chapter names have two letters in a row. |
 | `writer names in place of names` | Half or more of the chapter names are the names of the record's writers. |
-| `volumes of collected works in place of chapters` | Lines of the form "title / name" whose short titles say the same word again and again. |
+| `volumes of collected works in place of chapters` | Lines of the form "title / name" whose titles say only the kind of writing, such as "Essays". |
 | `most names are repeats` | Less than half of the chapter names are different. |
 | `too many pages for each name` | The pages of the book are more than 90 times the number of chapter lines. |
 
