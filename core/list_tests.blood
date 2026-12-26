@@ -204,3 +204,18 @@ test "list: cut drops dots, leaders and a trailing dash" {
     assert cut("Dawn ...... 45").name == "Dawn"
     assert cut("Ending --").name == "Ending"
 }
+
+test "list: numbers in brackets are volume numbers" {
+    let j = judge(plain(["[1] Old days in the town", "[2] New days in the town", "[3] Winter days", "[4] Summer days", "[5] Spring days", "[6] Autumn days"]), 0)
+    assert j.why == "volume numbers in place of chapters"
+}
+
+test "list: a short word for volume needs no number after it" {
+    let j = judge(plain(["1.-2. Bd. The long journey", "Bd. Views of the coast", "4.-6. Bd. Short writings", "Bd. Letters to a friend", "Bd. More letters", "Songs and tales"]), 0)
+    assert j.why == "volume numbers in place of chapters"
+}
+
+test "list: the word volume or band without a number is a name" {
+    let j = judge(plain(["Volume of a cone", "Band theory", "Tome raiders", "Alpha", "Beta", "Gamma"]), 0)
+    assert j.why == ""
+}

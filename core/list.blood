@@ -157,6 +157,22 @@ priv fn volume_word(w: str) -> bool {
         w == "kn" || w == "teil" || w == "tomo" || w == "cz" || w == "deel" || w == "del"
 }
 
+/// A line of a set of volumes: "[2] ...", "Vol. 2 ...", "1.-2. Bd. ..." or "Bd. ...".
+priv fn volume_line(line: str, all: [str]) -> bool {
+    let t: [u8] = line
+    // "[1]", "[2]": the way a catalogue numbers the volumes of a set.
+    let at: u64 = 1
+    while at < t.len() && t[at] >= '0' && t[at] <= '9' { at += 1 }
+    if t.len() > 2 && t[0] == '[' && at > 1 && at < t.len() && t[at] == ']' { return true }
+    let first: u64 = 0
+    while first < all.len() && is_digits(all[first]) { first += 1 }
+    if first >= all.len() { return false }
+    let w = all[first].clone()
+    // These short words are only used for volumes, thus they need no number.
+    if w == "bd" || w == "vol" || w == "tomo" { return true }
+    first + 1 < all.len() && volume_word(w) && is_number(all[first + 1])
+}
+
 priv fn part_word(w: str) -> bool { w == "part" || w == "section" || w == "book" || w == "volume" }
 
 priv fn refused(why: str) -> Judged { Judged { why: why.clone(), lines: [], marks: "" } }
@@ -211,7 +227,7 @@ pub fn judge(entries: [Entry], pages: u64) -> Judged {
         if kind == 2 { marks.push("x"); continue }
         printed += 1
         let all = words(lines[i])
-        if all.len() >= 2 && volume_word(all[0]) && is_number(all[1]) { volumes += 1 }
+        if volume_line(lines[i], all.view_of()) { volumes += 1 }
         if kind == 1 && other_chapters { marks.push("p"); continue }
         marks.push("c")
         chapters += 1
