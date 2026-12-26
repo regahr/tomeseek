@@ -1,0 +1,11 @@
+Package {
+    name: "tomeseek"
+    version: "0.1.0"
+    entry: "tomeseek.main"
+    caps: [.Fs, .Clock, .Stdio, .Env]
+    test_caps: [.Fs, .Clock, .Stdio, .Env]
+    deps: [
+        Dep { name: "tome_core", caps: [] }
+        Dep { name: "tome_store", caps: [.Fs, .Clock, .Stdio] }
+    ]
+}

@@ -1,0 +1,10 @@
+Package {
+    name: "tome_store"
+    version: "0.1.0"
+    caps: [.Fs, .Clock, .Stdio]
+    test_caps: [.Fs, .Clock, .Stdio, .Env]
+    deps: [
+        Dep { name: "tome_core", caps: [] }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

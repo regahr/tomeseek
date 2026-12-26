@@ -1,0 +1,8 @@
+.blood/
+AGENTS.md
+*.bin
+/tomeseek
+__pycache__/
+*.db
+*.db-journal
+/sample*.txt
