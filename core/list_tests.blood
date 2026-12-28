@@ -275,3 +275,63 @@ test "list: chapters that share a subject word are chapters" {
     let j = judge(plain(["Stone growth / Ana Vell", "Stone beams / Ivo Brann", "Liquid stone / Mia Holt", "Stone on glass / Per Aas", "Stone in frost / Liv Dunn"]), 0, "")
     assert j.why == ""
 }
+
+// Sets of volumes, the second rule (2026-12-28). Each form has its opposite case.
+
+fn verdict(titles: [str]) -> str { judge(plain(titles), 0, "").why.clone() }
+
+test "volumes: bk. and a number is a volume" {
+    assert verdict(["bk. 1. Law and duty", "bk. 2 Big buyers", "bk. 3 Fixed returns", "-bk. 4. Other assets", "Practice pack", "Quick sheet"]) == "volume numbers in place of chapters"
+}
+
+test "volumes: the books of one long work stay chapters" {
+    assert verdict(["Book 1: Knowledge", "Book 2: Belief", "Book 3: Cleanness", "Book 4: Prayer", "Book 5: Alms"]) == ""
+    assert verdict(["Bk. 1 of the old accounts", "The ferry", "The mill", "The well", "The road"]) == ""
+}
+
+test "volumes: a bracket number with a dot is a volume" {
+    assert verdict(["[1.] Songs. Odes", "[2.] The quiet fields", "[3.] City poems", "[4.] The last house", "[5.] Voices"]) == "volume numbers in place of chapters"
+    assert verdict(["[1.] Songs", "The ferry", "The mill", "The well", "The road", "The gate"]) == ""
+}
+
+test "volumes: a range of numbers at the start is a set of volumes" {
+    assert verdict(["1-14. Readings of the books", "15-16. Notes on the fathers", "17-18. The sum of belief", "19-25. Comments on four books", "Readings in five books", "29-30. Sermons on the seasons"]) == "volume numbers in place of chapters"
+}
+
+test "volumes: plain numbered chapters and year ranges stay" {
+    assert verdict(["1. The ferry", "2. The mill", "3. The well", "4. The road", "5. The gate"]) == ""
+    assert verdict(["1914-1918. The long war", "1919-1929. A short peace", "1930-1938. Hard years", "1939-1945. War again", "1946-1955. The new town"]) == ""
+    assert verdict(["1-3 The ferry", "The mill", "The well", "The road", "The gate"]) == ""
+}
+
+test "volumes: semester and a number is a volume, also in the other spelling" {
+    assert verdict(["semester 1. Geometry of lines", "semestr 2. Linear algebra", "semestr 3. Smooth surfaces", "semestr 4. Curved spaces", "semestr 5. Groups"]) == "volume numbers in place of chapters"
+    assert verdict(["The first semester", "Semester plans", "The mill", "The well", "The road"]) == ""
+}
+
+test "volumes: the Hebrew word for part and a number is a volume" {
+    assert verdict(["Ḥeleḳ 1, tosefet 3: questions on the law", "ḥeleḳ 2 ṿe-ḥeleḳ 2 tosefet 1", "ḥeleḳ 2 Tosefet 2 Feb 2006", "ḥeleḳ 2 Tosefet 3 Sep 2006", "Tosefet 4 - ḥeleḳ 1", "helek 3 tosefet 1"]) == "volume numbers in place of chapters"
+}
+
+test "volumes: dai with a number and satsu or kan is a volume" {
+    assert verdict(["dai 1-satsu. Old rolls", "dai 2-satsu. From roll 121", "dai 3-satsu. From roll 258", "dai 4-kan. From roll 392", "dai 5-satsu. From roll 531", "Extra volume. Pictures"]) == "volume numbers in place of chapters"
+    assert verdict(["Dai 1 shō. The ferry", "Dai 2 shō. The mill", "Dai 3 shō. The well", "Dai 4 shō. The road", "Dai 5 shō. The gate"]) == ""
+}
+
+test "volumes: d. on each line is a set of volumes" {
+    assert verdict(["d. The land of birth", "d. Speaking; collected poems", "d. The man of the port", "d. An attempt, stories", "d. Essays and reviews"]) == "volume numbers in place of chapters"
+    assert verdict(["a. The ferry", "b. The mill", "c. The well", "d. The road", "e. The gate"]) == ""
+    assert verdict(["D. Lane and the ferry", "D. Moss and the mill", "D. Reed and the well", "D. Holt and the road", "D. Vell and the gate"]) == ""
+}
+
+test "volumes: a copyright year on each line is a set of volumes" {
+    assert verdict(["Nature and addresses. [Cop. 1883.]", "Essays. [Cop. 1883.]", "Great men. [Cop. 1884.]", "The conduct of life. [cop. 1888]", "Poems. [Cop. 1883.]"]) == "volume numbers in place of chapters"
+    assert verdict(["The ferry (1923)", "The mill (1924)", "The well [1925]", "The road [Cop. 1926.]", "The gate (1927)"]) == ""
+}
+
+test "volumes: a label of a part and a chapter is not a range of volumes" {
+    let v: Vec<Entry> = []
+    for n in ["1-1", "1-2", "1-3", "1-4", "2-1"] { v.push(ent(n, "Hermits of the hills $n")) }
+    assert judge(v, 0, "").why == ""
+    assert verdict(["2-1. The north", "2-2. The south", "3-1. The east", "3-2. The west", "3-3. The sea"]) == ""
+}

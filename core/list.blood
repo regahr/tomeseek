@@ -155,22 +155,67 @@ priv fn has_word(s: str) -> bool {
 
 priv fn volume_word(w: str) -> bool {
     w == "v" || w == "vol" || w == "volume" || w == "bd" || w == "band" || w == "t" || w == "tome" || w == "pt" ||
-        w == "kn" || w == "teil" || w == "tomo" || w == "cz" || w == "deel" || w == "del"
+        w == "kn" || w == "teil" || w == "tomo" || w == "cz" || w == "deel" || w == "del" ||
+        w == "bk" || w == "semester" || w == "semestr" || w == "ḥeleḳ" || w == "helek"
 }
 
-/// A line of a set of volumes: "[2] ...", "Vol. 2 ...", "1.-2. Bd. ..." or "Bd. ...".
-priv fn volume_line(line: str, all: [str]) -> bool {
-    let t: [u8] = line
-    // "[1]", "[2]": the way a catalogue numbers the volumes of a set.
+/// "[2]" or "[2.]" at the start: the way a catalogue numbers the volumes of a set.
+priv fn bracket_number(t: [u8]) -> bool {
     let at: u64 = 1
     while at < t.len() && t[at] >= '0' && t[at] <= '9' { at += 1 }
-    if t.len() > 2 && t[0] == '[' && at > 1 && at < t.len() && t[at] == ']' { return true }
+    if at == 1 || t.len() < 3 || t[0] != '[' { return false }
+    if at < t.len() && t[at] == '.' { at += 1 }
+    at < t.len() && t[at] == ']'
+}
+
+/// The end of a number of 1 to 3 digits that starts at `from`, or `from` when there is none.
+priv fn short_number(t: [u8], from: u64) -> u64 {
+    let at = from
+    while at < t.len() && t[at] >= '0' && t[at] <= '9' { at += 1 }
+    if at - from > 3 { from } else { at }
+}
+
+priv fn number_of_bytes(t: [u8], from: u64, end: u64) -> u64 {
+    let n: u64 = 0
+    for i in from..end { n = n * 10 + (t[i] - '0').to_u64() }
+    n
+}
+
+/// "15-16. ..." at the start: one line for several volumes. A year has four digits, thus a range
+/// of years is not such a line. "1-1", "2-3" as a label of a part and a chapter is not such a
+/// line: only a text with a dot after the range counts, and its end is above its start.
+priv fn number_range(t: [u8]) -> bool {
+    let dash = short_number(t, 0)
+    if dash == 0 || dash >= t.len() || t[dash] != '-' { return false }
+    let end = short_number(t, dash + 1)
+    if end == dash + 1 || end >= t.len() || t[end] != '.' { return false }
+    number_of_bytes(t, dash + 1, end) > number_of_bytes(t, 0, dash)
+}
+
+/// "[Cop. 1883.]": each volume of a set has its own year of copyright.
+priv fn copyright_year(line: str) -> bool {
+    let low = line.replace("[Cop. ", "[cop. ")
+    let parts = low.split("[cop. ")
+    if parts.len() < 2 { return false }
+    let t: [u8] = parts[1]
+    t.len() > 3 && t[0] >= '0' && t[0] <= '9' && t[3] >= '0' && t[3] <= '9'
+}
+
+/// A line of a set of volumes: "[2] ...", "Vol. 2 ...", "1.-2. Bd. ...", "Bd. ...",
+/// "15-16. ...", "d. ...", "dai 2-satsu" or a line with its own year of copyright.
+priv fn volume_line(line: str, all: [str]) -> bool {
+    let t: [u8] = line
+    if bracket_number(t) || number_range(t) || copyright_year(line) { return true }
+    // Dutch "deel" with no number.
+    if line.starts_with("d. ") || line.starts_with("d\t") { return true }
     let first: u64 = 0
     while first < all.len() && is_digits(all[first]) { first += 1 }
     if first >= all.len() { return false }
     let w = all[first].clone()
     // These short words are only used for volumes, thus they need no number.
     if w == "bd" || w == "vol" || w == "tomo" { return true }
+    // Japanese: "dai 2-satsu" and "dai 2-kan" are volumes.
+    if w == "dai" { return first + 2 < all.len() && is_digits(all[first + 1]) && (all[first + 2] == "satsu" || all[first + 2] == "kan") }
     first + 1 < all.len() && volume_word(w) && is_number(all[first + 1])
 }
 
