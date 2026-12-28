@@ -1,4 +1,4 @@
-# Not run yet: it starts with the first push. A build on Linux was not tried.
+# A build on Linux was not tried before the first push.
 name: ci
 on: [push, pull_request]
 permissions:

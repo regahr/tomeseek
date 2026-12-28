@@ -1,6 +1,6 @@
 Package {
     name: "tomeseek"
-    version: "0.1.0"
+    version: "0.2.0"
     entry: "tomeseek.main"
     caps: [.Fs, .Clock, .Stdio, .Env]
     test_caps: [.Fs, .Clock, .Stdio, .Env]

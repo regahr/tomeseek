@@ -2,7 +2,7 @@
 
 tomeseek gives the chapter names of a book. It reads a free book catalogue that is stored on your own computer, so it works offline. It never makes up a name. If the catalogue has no list for a book, the answer is "Not found".
 
-tomeseek is pre-alpha. Expect changes that break things.
+tomeseek is pre-alpha. Expect changes that break things. What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Example
 
@@ -111,4 +111,4 @@ Blood, the language that tomeseek is written in, is pre-alpha. Its compiler and 
 
 - The code is under the Apache License 2.0. See [LICENSE](LICENSE).
 - Blood and its `bsqlite` package are under the MIT License. See [THIRD-PARTY.md](THIRD-PARTY.md).
-- The catalogue data is from Open Library, under CC0 1.0. The data is not in this repository. See [docs/sources.md](docs/sources.md).
+- The catalogue data is from Open Library, under CC0 1.0. Only a sample of 200 records is in this repository. See [docs/sources.md](docs/sources.md).

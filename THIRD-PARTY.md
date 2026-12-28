@@ -35,5 +35,5 @@ The book catalogue data comes from Open Library. Open Library data is released
 under CC0 1.0 Universal (public domain dedication). The copy used here is at
 https://huggingface.co/datasets/open-index/open-library .
 
-The catalogue data is not part of this repository. The catalogue pack is built
+Only a sample of 200 records is part of this repository (`pack/sample-200.jsonl`). The catalogue pack is built
 from that public copy by `pack/recipe.py`.

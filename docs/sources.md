@@ -14,4 +14,4 @@ The pack is made from this dataset by `pack/recipe.py`. The recipe downloads the
 
 Each record links to its Open Library page, in the form `https://openlibrary.org/books/<record key>`. The tool prints this link. It does not open it.
 
-The repository does not contain the dataset, the built catalogue or the full pack. The test packs in `cases/` hold made-up records only.
+The repository does not contain the dataset, the built catalogue or the full pack. It has a sample of 200 real records, `pack/sample-200.jsonl`. The test packs in `cases/` hold made-up records only.

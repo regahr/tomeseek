@@ -1,0 +1,17 @@
+# Changelog
+
+Each work session that changes the tool gets its own version, its own tag and its own entry here. Before 1.0, any version can break things.
+
+## 0.2.0 (2026-12-28)
+
+- Fewer odd lists. The list rule refuses more kinds of volume sets.
+- Title search copes with hyphens and with the short form of a long title.
+- An answer says when the subtitle, the edition or the year differs from the question.
+- New command: `tomeseek export <file>` writes one row for each book to a SQLite file.
+- Quality check: 9 of 200 random lists were not real contents. The limit is 10.
+- Load the catalogue pack again after this update.
+
+## 0.1.0 (2026-12-26)
+
+- First version: `load`, `chapters`, `sample` and `time`, on an offline copy of the Open Library catalogue.
+- Quality check failed: 13 of 200 random lists were not real contents. The limit is 10. Version 0.2.0 fixes this.
