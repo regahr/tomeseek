@@ -1,0 +1,82 @@
+namespace tome_core
+
+/// A typed title without the edition words, and the edition and year that they name.
+pub struct Typed {
+    pub title: str
+    pub edition: u64 = 0
+    pub year: u64 = 0
+}
+
+priv fn ordinal(w: str) -> u64 {
+    match w {
+        "first" => 1, "second" => 2, "third" => 3, "fourth" => 4, "fifth" => 5,
+        "sixth" => 6, "seventh" => 7, "eighth" => 8, "ninth" => 9, "tenth" => 10,
+        _ => {
+            if w.len() < 3 || w.len() > 4 { return 0 }
+            let end: str = w[w.len() - 2..w.len()].clone()
+            if !(end == "st" || end == "nd" || end == "rd" || end == "th") { return 0 }
+            let head: str = w[0..w.len() - 2].clone()
+            if !is_digits(head) { return 0 }
+            std.num.parse_u64(head) ?? 0
+        },
+    }
+}
+
+/// The edition number that the edition text of a record starts with: "2nd ed." and
+/// "Second edition" are 2. 0 when the text names no number.
+pub fn edition_number(edition: str) -> u64 {
+    let w = words(edition)
+    if w.len() == 0 { return 0 }
+    let n = ordinal(w[0])
+    if n > 0 { return n }
+    if is_digits(w[0]) && w[0].len() <= 2 { std.num.parse_u64(w[0]) ?? 0 } else { 0 }
+}
+
+priv fn edition_word(w: str) -> bool { w == "edition" || w == "ed" || w == "edn" }
+
+priv fn year_of(w: str) -> u64 {
+    if w.len() != 4 || !is_digits(w) { return 0 }
+    let n = std.num.parse_u64(w) ?? 0
+    if n >= 1900 && n <= 2099 { n } else { 0 }
+}
+
+/// The one word of a token, without marks. "" when the token has not one word.
+priv fn bare(token: str) -> str {
+    let w = words(token)
+    if w.len() == 1 { w[0].clone() } else { "" }
+}
+
+/// Takes "3rd edition", "(2019)" and "2019 edition" out of a typed title. A year with no
+/// brackets and no edition word is a part of the title, such as "1984".
+pub fn read_title(title: str) -> Typed {
+    let tokens = title.split(" ")
+    let out = Typed { title: "" }
+    let at: u64 = 0
+    while at < tokens.len() {
+        let token: str = tokens[at].clone()
+        let w = bare(token)
+        let next: str = if at + 1 < tokens.len() { bare(tokens[at + 1]) } else { "" }
+        let edition = ordinal(w)
+        let year = year_of(w)
+        let taken: u64 = 0
+        if edition > 0 && edition_word(next) { out.edition = edition; taken = 2 }
+        else if year > 0 && edition_word(next) { out.year = year; taken = 2 }
+        else if year > 0 && at > 0 && token.starts_with("(") && token.contains(")") { out.year = year; taken = 1 }
+        if taken > 0 {
+            // A ":" after the words that go away stays, thus the subtitle stays a subtitle.
+            if tokens[at + taken - 1].ends_with(":") { out.title.push(":") }
+            at += taken
+            continue
+        }
+        if out.title.len() > 0 { out.title.push(" ") }
+        out.title.push(token)
+        at += 1
+    }
+    let rest: str = out.title.trim().clone()
+    while rest.ends_with(",") { rest = rest[0..rest.len() - 1].clone() }
+    // Nothing but an article is left: the words are the title itself.
+    let k = key(rest)
+    if k.len() == 0 || k == "the" || k == "a" || k == "an" { return Typed { title: title.clone() } }
+    out.title = rest
+    out
+}

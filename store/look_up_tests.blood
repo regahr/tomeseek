@@ -83,3 +83,47 @@ test "a word in a subtitle does not make a different book" {
         done(dir)
     }
 }
+
+// Titles that exist but were not found (2026-12-28).
+
+test "a hyphen or a space inside a compound does not matter" {
+    provide { std.sys.Host } {
+        let calm = TRec { key: "/books/OL1M", title: "Nonviolent talking", subtitle: "a language of life", writer: "Marta Rose", toc: five() }
+        let other = TRec { key: "/books/OL2M", title: "Self-made gardens", writer: "Al Writer", toc: five() }
+        let catch = TRec { key: "/books/OL3M", title: "Catch 22 songs", writer: "Al Writer", toc: five() }
+        let dir = loaded([calm, other, catch])?
+        assert title_kind(dir, "Non-Violent Talking", "Marta Rose")? == "${URL}OL1M"
+        assert title_kind(dir, "Non Violent Talking", "")? == "${URL}OL1M"
+        assert title_kind(dir, "Selfmade Gardens", "Writer")? == "${URL}OL2M"
+        assert title_kind(dir, "Catch-22 Songs", "Writer")? == "${URL}OL3M"
+        // The writer still must fit, and two numbers do not become one.
+        assert title_kind(dir, "Non-Violent Talking", "Other")? == "not found"
+        assert title_kind(dir, "Catch 2 2 songs", "Writer")? == "not found"
+        done(dir)
+    }
+}
+
+test "the typed title as the start of a long title is a near title" {
+    provide { std.sys.Host } {
+        let long = book("/books/OL1M", "Why we grow old and what to do about it", "Gary Stout")
+        let dir = loaded([long, book("/books/OL2M", "Total rowing made easy for all people everywhere", "Gary Stout")])?
+        assert title_kind(dir, "Why We Grow Old", "Gary Stout")? == "${URL}OL1M"
+        // Three words are the least. One or two words never match by this rule.
+        assert title_kind(dir, "Why we grow", "Gary Stout")? == "${URL}OL1M"
+        assert title_kind(dir, "Total Rowing", "Gary Stout")? == "not found"
+        assert title_kind(dir, "Why", "Gary Stout")? == "not found"
+        // Not the start, a different writer, or no writer.
+        assert title_kind(dir, "We grow old", "Gary Stout")? == "not found"
+        assert title_kind(dir, "Why We Grow Old", "Al Other")? == "not found"
+        assert title_kind(dir, "Why We Grow Old", "")? == "not found"
+        done(dir)
+    }
+}
+
+test "a number in the long title still counts" {
+    provide { std.sys.Host } {
+        let dir = loaded([book("/books/OL1M", "Songs of the hills book 2 for small and large choirs", "Al Writer")])?
+        assert title_kind(dir, "Songs of the hills", "Writer")? == "not found"
+        done(dir)
+    }
+}

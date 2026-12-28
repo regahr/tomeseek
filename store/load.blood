@@ -30,24 +30,24 @@ pub enum LoadError {
 priv const BATCH: u64 = 10_000
 
 priv const SCHEMA: str = "PRAGMA journal_mode=DELETE;
-CREATE TABLE doc (id INTEGER PRIMARY KEY, source TEXT NOT NULL, address TEXT NOT NULL, how TEXT NOT NULL, seen_on TEXT NOT NULL, origin TEXT NOT NULL, kind TEXT NOT NULL, title TEXT, writer TEXT, year INTEGER, edition TEXT, lang TEXT, years TEXT, k_full TEXT, k_main TEXT, text TEXT NOT NULL, marks TEXT NOT NULL, subtitle TEXT, work TEXT, number INTEGER);
+CREATE TABLE doc (id INTEGER PRIMARY KEY, source TEXT NOT NULL, address TEXT NOT NULL, how TEXT NOT NULL, seen_on TEXT NOT NULL, origin TEXT NOT NULL, kind TEXT NOT NULL, title TEXT, writer TEXT, year INTEGER, edition TEXT, lang TEXT, years TEXT, k_full TEXT, k_main TEXT, text TEXT NOT NULL, marks TEXT NOT NULL, subtitle TEXT, work TEXT, number INTEGER, j_full TEXT, j_main TEXT, parts INTEGER);
 CREATE TABLE isbn (n TEXT, doc INTEGER);
 CREATE TABLE by_writer (w TEXT, doc INTEGER, k_main TEXT);
-CREATE TABLE refused (key TEXT, isbn TEXT, k_main TEXT, writer TEXT, why TEXT);
+CREATE TABLE refused (key TEXT, isbn TEXT, k_main TEXT, writer TEXT, why TEXT, j_main TEXT);
 CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT);"
 
 // The indexes are made after the rows, which is quicker than one change for each row.
-priv const INDEXES: str = "CREATE INDEX doc_main ON doc(k_main);
-CREATE INDEX doc_full ON doc(k_full);
+priv const INDEXES: str = "CREATE INDEX doc_main ON doc(j_main);
+CREATE INDEX doc_full ON doc(j_full);
 CREATE INDEX isbn_n ON isbn(n);
 CREATE INDEX by_writer_w ON by_writer(w);
 CREATE INDEX refused_isbn ON refused(isbn);
-CREATE INDEX refused_main ON refused(k_main);"
+CREATE INDEX refused_main ON refused(j_main);"
 
-priv const INSERT_DOC: str = "INSERT INTO doc VALUES(?1,?2,?3,'file',?4,?5,'book',?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)"
+priv const INSERT_DOC: str = "INSERT INTO doc VALUES(?1,?2,?3,'file',?4,?5,'book',?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)"
 priv const INSERT_ISBN: str = "INSERT INTO isbn VALUES(?1,?2)"
 priv const INSERT_WRITER: str = "INSERT INTO by_writer VALUES(?1,?2,?3)"
-priv const INSERT_REFUSED: str = "INSERT INTO refused VALUES(?1,?2,?3,?4,?5)"
+priv const INSERT_REFUSED: str = "INSERT INTO refused VALUES(?1,?2,?3,?4,?5,?6)"
 
 priv fn db_error(e: bsqlite.Error) -> LoadError {
     if e is .Full { .Disk } else if e is .Io { .Disk } else { .Damaged }
@@ -144,7 +144,7 @@ priv fn store_record(mut db: bsqlite.Database, mut doc: bsqlite.Statement, mut i
         count_reason(mut report, judged.why)
         if numbers.len() == 0 { numbers.push("") }
         for n in numbers {
-            insert(mut no, mut db, [text(rec.key), text(n), text(k_main), text(writer), text(judged.why)])?
+            insert(mut no, mut db, [text(rec.key), text(n), text(k_main), text(writer), text(judged.why), text(tome_core.joined(k_main))])?
         }
         return
     }
@@ -155,11 +155,15 @@ priv fn store_record(mut db: bsqlite.Database, mut doc: bsqlite.Statement, mut i
         if years.len() > 0 { years.push(",") }
         years.push("$y")
     }
+    let k_full = tome_core.full_key(title, subtitle)
+    let body = std.text.join(judged.lines, "\n")
+    let parts: u64 = if has_parts(body, judged.marks) { 1 } else { 0 }
     insert(mut doc, mut db, [
         int(id), text(sink.source), text("https://openlibrary.org${rec.key}"), text(sink.date), text("${report.lines}"),
         text(title), text(writer), int(rec.year), text(tome_core.clean(rec.edition)), text(tome_core.clean(rec.lang)),
-        text(years), text(tome_core.full_key(title, subtitle)), text(k_main),
-        text(std.text.join(judged.lines, "\n")), text(judged.marks), text(subtitle), text(tome_core.clean(rec.work)), int(number),
+        text(years), text(k_full), text(k_main),
+        text(body), text(judged.marks), text(subtitle), text(tome_core.clean(rec.work)), int(number),
+        text(tome_core.joined(k_full)), text(tome_core.joined(k_main)), int(parts),
     ])?
     for n in numbers { insert(mut isbn, mut db, [text(n), int(id)])? }
     let words = Set.new<str>()

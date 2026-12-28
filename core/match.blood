@@ -11,12 +11,17 @@ pub struct Rec {
     pub k_full: str = ""
     pub k_main: str = ""
     pub has_parts: bool = false
+    pub subtitle: str = ""
+    pub edition: str = ""
 }
 
 /// What the person typed. `writer` is empty when none was typed.
 pub struct Ask {
     pub title: str
     pub writer: str = ""
+    /// The edition number and the year that the person typed. 0 when not typed.
+    pub edition: u64 = 0
+    pub year: u64 = 0
 }
 
 @derive(Copy, Eq, Show)
@@ -42,7 +47,7 @@ priv fn has_new_word(k: str, typed: str, words: [str]) -> bool {
 /// counts with all these words. A subtitle often says "analysis" or "exercises" for the book
 /// itself, thus only the sure words count there.
 priv fn about_a_book(rec: Rec, typed: str) -> bool {
-    if typed == rec.k_full { return false }
+    if joined(typed) == joined(rec.k_full) { return false }
     has_new_word(key(rec.title), typed, ["summary", "workbook", "study guide", "exam prep", "analysis", "solutions", "exercises", "answer key", "teacher", "teachers", "audio", "cd"]) ||
         has_new_word(rec.k_full, typed, ["summary", "workbook", "study guide", "exam prep", "answer key"])
 }
@@ -62,13 +67,13 @@ pub fn level(ask: Ask, rec: Rec) -> Level {
     let typed_writer = ask.writer.len() > 0
     if typed_writer && rec.writer.len() > 0 && !writer_fits(ask.writer, rec.writer) { return .No }
     if about_a_book(rec, full) { return .No }
-    let same_numbers = numbers(main) == numbers(rec.k_main) || full == rec.k_full
+    // Keys are compared with no spaces, thus a hyphen or a space in a compound does not count.
+    let full_equal = joined(full) == joined(rec.k_full)
     if typed_writer && rec.writer.len() == 0 {
-        return if full == rec.k_full { .Same } else { .No }
+        return if full_equal { .Same } else { .No }
     }
-    let equal = full == rec.k_full || (main == rec.k_main && (typed_writer || main == full))
-    if equal && same_numbers { return .Same }
-    if !typed_writer || !same_numbers { return .No }
+    if full_equal || (joined(main) == joined(rec.k_main) && (typed_writer || main == full)) { return .Same }
+    if !typed_writer || numbers(main) != numbers(rec.k_main) { return .No }
     if near_title(full, rec.k_main) { .Near } else { .No }
 }
 
@@ -109,7 +114,8 @@ pub fn books(recs: [Rec]) -> Vec<Vec<u64>> {
     let seen = Map.new<str, u64>()
     for i in 0..recs.len() {
         if recs[i].work.len() > 0 { join(mut up, mut seen, "w:${recs[i].work}", i) }
-        for s in surnames(recs[i].writer) { join(mut up, mut seen, "s:$s:${recs[i].k_main}", i) }
+        let main = joined(recs[i].k_main)
+        for s in surnames(recs[i].writer) { join(mut up, mut seen, "s:$s:$main", i) }
     }
     let out: Vec<Vec<u64>> = []
     let place = Map.new<u64, u64>()
@@ -125,30 +131,62 @@ pub fn books(recs: [Rec]) -> Vec<Vec<u64>> {
     out
 }
 
-/// The place of a record in the order of editions. The smaller one wins.
-priv fn better(a_same: bool, a: Rec, b_same: bool, b: Rec) -> bool {
-    if a_same != b_same { return a_same }
+/// The part of a title after the first ":".
+priv fn after_colon(title: str) -> str {
+    let b: [u8] = title
+    for i in 0..b.len() { if b[i] == ':' { return title[i + 1..title.len()].clone() } }
+    ""
+}
+
+/// True when the typed title and the record both have a subtitle and the two differ.
+pub fn other_subtitle(ask: Ask, rec: Rec) -> bool {
+    let typed = after_colon(ask.title)
+    let inner = after_colon(rec.title)
+    let have: str = if inner.len() == 0 { rec.subtitle.clone() } else if rec.subtitle.len() == 0 { inner } else { "$inner ${rec.subtitle}" }
+    let a = joined(key(typed))
+    let b = joined(key(have))
+    a.len() > 0 && b.len() > 0 && a != b && joined(key(ask.title)) != joined(rec.k_full)
+}
+
+/// True when the person typed an edition or a year that the record does not have.
+pub fn other_edition(ask: Ask, rec: Rec) -> bool {
+    (ask.edition > 0 && edition_number(rec.edition) != ask.edition) || (ask.year > 0 && rec.year != ask.year)
+}
+
+/// The place of a record in the order of editions. The smaller one wins. `rank` is 0 for a record
+/// that is the book and the edition that the person typed.
+priv fn better(a_rank: u64, a: Rec, b_rank: u64, b: Rec) -> bool {
+    if a_rank != b_rank { return a_rank < b_rank }
     if (a.lang == "eng") != (b.lang == "eng") { return a.lang == "eng" }
     if a.year != b.year { return a.year > b.year }
     if a.has_parts != b.has_parts { return a.has_parts }
     a.number < b.number
 }
 
-/// The edition to show, out of `group` (not empty): same title, then English, the newest year,
-/// marked parts, the lowest record number.
+priv fn rank(ask: Ask, rec: Rec) -> u64 {
+    let near: u64 = if level(ask, rec) == .Same { 0 } else { 4 }
+    let subtitle: u64 = if other_subtitle(ask, rec) { 2 } else { 0 }
+    let edition: u64 = if other_edition(ask, rec) { 1 } else { 0 }
+    near + subtitle + edition
+}
+
+/// The record to show, out of `group` (not empty): same title, the typed subtitle and edition,
+/// then English, the newest year, marked parts, the lowest record number.
 pub fn best(ask: Ask, recs: [Rec], group: [u64]) -> u64 {
     let at = group[0]
-    let at_same = level(ask, recs[at]) == .Same
+    let at_rank = rank(ask, recs[at])
     for i in group {
-        let same = level(ask, recs[i]) == .Same
-        if better(same, recs[i], at_same, recs[at]) { at = i; at_same = same }
+        let r = rank(ask, recs[i])
+        if better(r, recs[i], at_rank, recs[at]) { at = i; at_rank = r }
     }
     at
 }
 
-/// A fast first check for a near title, before the record is read: 8 of 10 typed words stand in
-/// the main title, and that title has at most two times as many words.
+/// A fast first check for a near title, before the record is read. Either the typed title (3 words
+/// or more) is the exact start of the main title, or 8 of 10 typed words stand in the main title
+/// and that title has at most two times as many words.
 pub fn near_title(typed_full: str, k_main: str) -> bool {
+    if typed_full.split(" ").len() >= 3 && k_main.starts_with("$typed_full ") { return true }
     let typed = word_set(typed_full)
     let have = word_set(k_main)
     let present: u64 = 0

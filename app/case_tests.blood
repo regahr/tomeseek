@@ -334,3 +334,69 @@ test "case 24 incorrect use gives help and no guess" {
         done(dir)
     }
 }
+
+// Say when it is not the same book (2026-12-28).
+
+fn scents() -> Vec<TRec> {
+    [TRec { key: "/books/OL1M", title: "Scents", subtitle: "the guide", writer: "Luc Turner", year: 2008, edition: "2nd ed.", toc: five_lines() }]
+}
+
+fn five_lines() -> Vec<tome_core.Entry> { toc(["Morning song", "Night song", "River song", "Stone song", "Wind song"]) }
+
+test "a different subtitle is said and is not the same title" {
+    provide { std.sys.Host } {
+        let dir = loaded(scents())?
+        let r = ask("$dir/home", ["chapters", "Scents: The A-Z Guide", "--by", "Luc Turner"])
+        assert r.code == 0
+        assert r.text.contains("different subtitle")
+        assert r.text.contains("\"Scents: the guide\" (2008, 2nd ed.)")
+        let j = ask("$dir/home", ["chapters", "Scents: The A-Z Guide", "--by", "Luc Turner", "--json"])
+        assert j.text.contains("\"same_title\":false")
+        assert j.text.contains("\"subtitle\":\"the guide\"")
+        done(dir)
+    }
+}
+
+test "a subtitle on one side only is the same title" {
+    provide { std.sys.Host } {
+        let dir = loaded(scents())?
+        for title in ["Scents", "Scents: the guide", "Scents: The Guide"] {
+            let j = ask("$dir/home", ["chapters", title.clone(), "--by", "Luc Turner", "--json"])
+            assert j.code == 0
+            assert j.text.contains("\"same_title\":true")
+        }
+        done(dir)
+    }
+}
+
+test "a typed edition or year that the record does not have is said" {
+    provide { std.sys.Host } {
+        let dir = loaded(scents())?
+        for title in ["Scents, 3rd edition", "Scents (third edition)", "Scents 3rd ed."] {
+            let r = ask("$dir/home", ["chapters", title.clone(), "--by", "Luc Turner"])
+            assert r.code == 0
+            assert r.text.contains("You asked for edition 3. The record says \"2nd ed.\".")
+        }
+        let y = ask("$dir/home", ["chapters", "Scents (2019)", "--by", "Luc Turner"])
+        assert y.code == 0
+        assert y.text.contains("You asked for 2019. The record says 2008.")
+        assert ask("$dir/home", ["chapters", "Scents (2019)", "--by", "Luc Turner", "--json"]).text.contains("\"same_title\":false")
+        for title in ["Scents, 2nd edition", "Scents (2008)"] {
+            let j = ask("$dir/home", ["chapters", title.clone(), "--by", "Luc Turner", "--json"])
+            assert j.code == 0
+            assert j.text.contains("\"same_title\":true")
+        }
+        done(dir)
+    }
+}
+
+test "the edition that the person typed wins over a newer one" {
+    provide { std.sys.Host } {
+        let old = TRec { key: "/books/OL1M", title: "Scents", writer: "Luc Turner", year: 2008, edition: "2nd ed.", toc: five_lines() }
+        let new = TRec { key: "/books/OL2M", title: "Scents", writer: "Luc Turner", year: 2015, edition: "3rd edition.", toc: five_lines() }
+        let dir = loaded([old, new])?
+        assert ask("$dir/home", ["chapters", "Scents", "--by", "Turner"]).text.contains("OL2M")
+        assert ask("$dir/home", ["chapters", "Scents, 2nd edition", "--by", "Turner"]).text.contains("OL1M")
+        done(dir)
+    }
+}

@@ -188,9 +188,9 @@ priv fn print_list(f: tome_store.Found, asked: str, json: bool, mut out: std.byt
         say(mut out, "Note:  the catalogue also names editions of ${and_list(f.newer_years.view_of())}. This list is not from them.")
     }
     if f.writer.len() == 0 { say(mut out, "Note:  the record names no writer.") }
-    if !f.same_title {
+    let year: str = if f.year > 0 { " (${f.year})" } else { "" }
+    if f.near {
         say(mut out, "Note:  this record has a different title:")
-        let year: str = if f.year > 0 { " (${f.year})" } else { "" }
         say(mut out, "       \"${f.title}\"$year")
         if f.missing_words.len() > 0 {
             let words = ""
@@ -201,6 +201,20 @@ priv fn print_list(f: tome_store.Found, asked: str, json: bool, mut out: std.byt
             let noun: str = if f.missing_words.len() == 1 { "word" } else { "words" }
             say(mut out, "       It does not have your $noun $words. It is possible that you have a different edition.")
         }
+    }
+    if f.other_subtitle {
+        let full: str = if f.subtitle.len() > 0 { "${f.title}: ${f.subtitle}" } else { f.title.clone() }
+        let when: str = if f.year > 0 && f.edition.len() > 0 { " (${f.year}, ${f.edition})" } else { year.clone() }
+        say(mut out, "Note:  this record has a different subtitle. It is possible that this is not your book:")
+        say(mut out, "       \"$full\"$when")
+    }
+    if f.typed_edition > 0 && tome_core.edition_number(f.edition) != f.typed_edition {
+        let says: str = if f.edition.len() > 0 { "The record says \"${f.edition}\"." } else { "The record names no edition." }
+        say(mut out, "Note:  You asked for edition ${f.typed_edition}. $says")
+    }
+    if f.typed_year > 0 && f.year != f.typed_year {
+        let says: str = if f.year > 0 { "The record says ${f.year}." } else { "The record names no year." }
+        say(mut out, "Note:  You asked for ${f.typed_year}. $says")
     }
     0
 }

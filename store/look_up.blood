@@ -17,6 +17,13 @@ pub struct Found {
     /// One saved line for each line, and one mark letter for each.
     pub text: str
     pub marks: str
+    /// True when the record is only a near title.
+    pub near: bool = false
+    /// The record has a different subtitle than the typed one.
+    pub other_subtitle: bool = false
+    /// The edition and year that the person typed. 0 when not typed.
+    pub typed_edition: u64 = 0
+    pub typed_year: u64 = 0
 }
 
 pub struct Choice {
@@ -77,7 +84,8 @@ priv fn cell_number(rows: bsqlite.RowSet, r: u64, c: u64) -> u64 {
 }
 
 /// True when the list has part lines or numbers.
-priv fn has_parts(text: str, marks: str) -> bool {
+/// The load saves it too.
+fn has_parts(text: str, marks: str) -> bool {
     if marks.contains("p") { return true }
     for line in text.split("\n") {
         if line.contains("\t") {
@@ -102,6 +110,7 @@ priv fn take(mut out: Rows, rows: bsqlite.RowSet) {
         out.recs.push(tome_core.Rec {
             number: cell_number(rows, r, 1), work: cell_text(rows, r, 2), title: title.clone(), writer: writer.clone(), year,
             lang: cell_text(rows, r, 6), k_full: cell_text(rows, r, 7), k_main: cell_text(rows, r, 8), has_parts: has_parts(text, marks),
+            subtitle: cell_text(rows, r, 11), edition: cell_text(rows, r, 12),
         })
         let newer: Vec<u64> = []
         if year > 0 {
@@ -143,13 +152,14 @@ priv fn copy_found(f: Found) -> Found {
         title: f.title.clone(), subtitle: f.subtitle.clone(), writer: f.writer.clone(), year: f.year, edition: f.edition.clone(),
         same_title: f.same_title, newer_years: f.newer_years.clone(), missing_words: f.missing_words.clone(), source: f.source.clone(),
         address: f.address.clone(), how: f.how.clone(), seen_on: f.seen_on.clone(), origin: f.origin.clone(), text: f.text.clone(), marks: f.marks.clone(),
+        near: f.near, other_subtitle: f.other_subtitle, typed_edition: f.typed_edition, typed_year: f.typed_year,
     }
 }
 
 /// True when a refused record with this main title has a writer that fits.
 priv fn refused_title(mut db: bsqlite.Database, ask: tome_core.Ask) -> bool needs { std.sys.Fs } fails { CatalogueError } {
     let main = tome_core.main_key(ask.title)
-    let rows = query(mut db, "SELECT writer FROM refused WHERE k_main = ?1 LIMIT $KEY_ROWS", [bsqlite.OwnedVal.text(main)])?
+    let rows = query(mut db, "SELECT writer FROM refused WHERE j_main = ?1 LIMIT $KEY_ROWS", [bsqlite.OwnedVal.text(tome_core.joined(main))])?
     let asked = tome_core.surnames(ask.writer)
     for r in 0..rows.len() {
         if ask.writer.len() == 0 { return true }
@@ -164,7 +174,19 @@ priv fn refused_title(mut db: bsqlite.Database, ask: tome_core.Ask) -> bool need
 priv const ATTEMPTS: u64 = 3
 
 /// Look-up by title, with or without a writer.
+///
+/// The edition words of the typed title do not count for the look-up. When the title without them
+/// gives nothing, the title as typed is tried, because a record can have these words in its title.
 pub fn by_title(home: str, ask: tome_core.Ask) -> Answer needs { std.sys.Fs } fails { CatalogueError } {
+    let typed = tome_core.read_title(ask.title)
+    if typed.edition == 0 && typed.year == 0 { return by_ask(home, ask)? }
+    let short = tome_core.Ask { title: typed.title.clone(), writer: ask.writer.clone(), edition: typed.edition, year: typed.year }
+    let answer = by_ask(home, short)?
+    if !(answer is .NotFound) { return answer }
+    by_ask(home, ask)?
+}
+
+priv fn by_ask(home: str, ask: tome_core.Ask) -> Answer needs { std.sys.Fs } fails { CatalogueError } {
     for _ in 1..ATTEMPTS {
         match (try title_once(home, ask)) {
             .Ok(a) => return a,
@@ -185,9 +207,9 @@ priv fn title_in(mut db: bsqlite.Database, ask: tome_core.Ask) -> Answer needs {
     let full = tome_core.key(ask.title)
     let main = tome_core.main_key(ask.title)
     let all = Rows { ids: Set.new<i64>() }
-    let by_main = query(mut db, "SELECT $COLUMNS FROM doc WHERE k_main = ?1 ORDER BY id LIMIT $KEY_ROWS", [bsqlite.OwnedVal.text(main)])?
+    let by_main = query(mut db, "SELECT $COLUMNS FROM doc WHERE j_main = ?1 ORDER BY id LIMIT $KEY_ROWS", [bsqlite.OwnedVal.text(tome_core.joined(main))])?
     take(mut all, by_main)
-    let by_full = query(mut db, "SELECT $COLUMNS FROM doc WHERE k_full = ?1 ORDER BY id LIMIT $KEY_ROWS", [bsqlite.OwnedVal.text(full.clone())])?
+    let by_full = query(mut db, "SELECT $COLUMNS FROM doc WHERE j_full = ?1 ORDER BY id LIMIT $KEY_ROWS", [bsqlite.OwnedVal.text(tome_core.joined(full))])?
     take(mut all, by_full)
 
     // A near title is found through the words of the typed writer.
@@ -225,7 +247,7 @@ priv fn title_in(mut db: bsqlite.Database, ask: tome_core.Ask) -> Answer needs {
     for i in if same.len() > 0 { same.view_of() } else { fits.view_of() } {
         places.push(i)
         let r = all.recs[i]
-        kept.push(tome_core.Rec { number: r.number, work: r.work.clone(), title: r.title.clone(), writer: r.writer.clone(), year: r.year, lang: r.lang.clone(), k_full: r.k_full.clone(), k_main: r.k_main.clone(), has_parts: r.has_parts })
+        kept.push(tome_core.Rec { number: r.number, work: r.work.clone(), title: r.title.clone(), writer: r.writer.clone(), year: r.year, lang: r.lang.clone(), k_full: r.k_full.clone(), k_main: r.k_main.clone(), has_parts: r.has_parts, subtitle: r.subtitle.clone(), edition: r.edition.clone() })
     }
 
     let groups = tome_core.books(kept.view_of())
@@ -242,8 +264,12 @@ priv fn title_in(mut db: bsqlite.Database, ask: tome_core.Ask) -> Answer needs {
     for i in 0..kept.len() { every.push(i) }
     let winner = tome_core.best(ask, kept.view_of(), every.view_of())
     let found = copy_found(all.found[places[winner]])
-    found.same_title = tome_core.level(ask, kept[winner]) == .Same
-    if !found.same_title { found.missing_words = tome_core.missing_words(ask, kept[winner]) }
+    found.near = tome_core.level(ask, kept[winner]) != .Same
+    found.other_subtitle = tome_core.other_subtitle(ask, kept[winner])
+    found.typed_edition = ask.edition
+    found.typed_year = ask.year
+    found.same_title = !found.near && !found.other_subtitle && !tome_core.other_edition(ask, kept[winner])
+    if found.near { found.missing_words = tome_core.missing_words(ask, kept[winner]) }
     .List(move found)
 }
 

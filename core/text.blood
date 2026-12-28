@@ -56,6 +56,21 @@ pub fn key(s: str) -> str {
     out
 }
 
+/// A key with no spaces, thus "non violent", "non-violent" and "nonviolent" are equal. The space
+/// between two numbers stays: "catch 2 2" is not "catch 22".
+pub fn joined(k: str) -> str {
+    let out = ""
+    let digit = false
+    for w in k.split(" ") {
+        if w.len() == 0 { continue }
+        let b: [u8] = w
+        if digit && b[0] >= '0' && b[0] <= '9' { out.push(" ") }
+        out.push(w)
+        digit = b[b.len() - 1] >= '0' && b[b.len() - 1] <= '9'
+    }
+    out
+}
+
 /// Key of the title and the subtitle.
 pub fn full_key(title: str, subtitle: str) -> str {
     if subtitle.len() == 0 { return key(title) }
