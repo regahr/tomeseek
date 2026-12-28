@@ -280,8 +280,10 @@ test "list: chapters that share a subject word are chapters" {
 
 fn verdict(titles: [str]) -> str { judge(plain(titles), 0, "").why.clone() }
 
-test "volumes: bk. and a number is a volume" {
-    assert verdict(["bk. 1. Law and duty", "bk. 2 Big buyers", "bk. 3 Fixed returns", "-bk. 4. Other assets", "Practice pack", "Quick sheet"]) == "volume numbers in place of chapters"
+// "bk." was a volume form for a short time. A read of 30 new refusals showed that novels and books
+// of poems use it for their parts.
+test "volumes: the parts of one novel stay, also with the short word bk." {
+    assert verdict(["bk. 1. Morning", "bk. 2. The letter", "bk. 3. The judge", "bk. 4. The ferry", "bk. 5. Going out", "bk. 6. The song", "bk. 7. Eyes in the trees."]) == ""
 }
 
 test "volumes: the books of one long work stay chapters" {

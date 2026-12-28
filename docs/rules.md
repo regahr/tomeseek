@@ -38,7 +38,7 @@ The list rule decides if a catalogue entry is a list of chapters. The tool appli
      - a number in brackets, with or without a dot: "[2]" or "[2.]";
      - a range of numbers at the start, with a dot after it, where the end is higher than the start: "15-16. ...". A range of years is not one, and "1-1" is not one;
      - "Bd", "Vol" or "Tomo" (also after numbers, such as "1.-2. Bd.");
-     - a word such as "Volume", "Band", "Bk", "Semester", "Semestr", "Helek" or "Ḥeleḳ", and then a number;
+     - a word such as "Volume", "Band", "Semester", "Semestr", "Helek" or "Ḥeleḳ", and then a number;
      - Japanese "dai 2 satsu" or "dai 2 kan";
      - a line that starts with "d. ";
      - a year of copyright in brackets, such as "[Cop. 1883.]".

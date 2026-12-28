@@ -156,7 +156,7 @@ priv fn has_word(s: str) -> bool {
 priv fn volume_word(w: str) -> bool {
     w == "v" || w == "vol" || w == "volume" || w == "bd" || w == "band" || w == "t" || w == "tome" || w == "pt" ||
         w == "kn" || w == "teil" || w == "tomo" || w == "cz" || w == "deel" || w == "del" ||
-        w == "bk" || w == "semester" || w == "semestr" || w == "ḥeleḳ" || w == "helek"
+        w == "semester" || w == "semestr" || w == "ḥeleḳ" || w == "helek"
 }
 
 /// "[2]" or "[2.]" at the start: the way a catalogue numbers the volumes of a set.
