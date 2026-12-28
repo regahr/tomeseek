@@ -49,7 +49,7 @@ What I look at:
 
 - **It never makes up a name.** A name is copied from the record or it is not shown. I can't take a change that breaks this.
 - **A new rule comes with two tests:** a wrong list that it refuses, and a real list that looks like it and still passes. Good lists are easy to lose.
-- **Small changes.** They are easier to check, and I try to keep the tool small (I left out the web page reader for the same reason).
+- **Small changes.** They are easier to check, and they keep the tool small.
 - No network, no key and no AI inside the tool.
 
 By sending code you agree that it is under the [Apache License 2.0](LICENSE), like the rest.

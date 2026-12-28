@@ -7,24 +7,18 @@ Give it the title of a book, and it gives you the names of the chapters. If it d
 
 ![A terminal. tomeseek shows the chapters of The Hungry Brain and of Nonviolent Communication, then says Not found for Designing Data-Intensive Applications.](docs/demo.gif)
 
-It reads a file on your own computer, so there is no server, no API key and no AI inside. It is written in [Blood](https://github.com/anomalyco/blood), a very young language that is still pre-alpha.
+- Works offline, from one file on your computer. No server, no API key, no AI inside.
+- All names come from [Open Library](https://openlibrary.org), a free library catalogue. Each answer links to its record.
+- Refuses lists that are not chapters, such as volumes of a set, page numbers or names of writers. It doesn't catch all of them yet.
+- Finds a title that is typed a bit differently: "non violent communication" gives "Nonviolent communication".
+- Says so when the list is from an older edition and the catalogue knows a newer one.
+- Prints JSON for one book, or exports all books to one SQLite file.
 
-## Why I built it
+Status: pre-alpha, version 0.2.0. Any version can break things, see the [changelog](CHANGELOG.md). It is written in [Blood](https://github.com/anomalyco/blood), which is pre-alpha too.
 
-I'm building Halve, a study planner. When someone wants to study a book, the plan has to say which chapter to read on which day. An AI that can't look the book up can make the chapters up, and the plan then sends people to a chapter that doesn't exist.
+## Quick start
 
-My first idea was my own search engine for the web. Then it turned out that [Open Library](https://openlibrary.org), a free library catalogue, lets you download all of its data, and some of its books already have their chapters in there. So I built the small thing first: one file, and a careful search on top of it.
-
-All the chapter names come from Open Library. What tomeseek does on top of that:
-
-- It refuses lists that are not chapters, like "Volume 1, Volume 2, Volume 3", page numbers or the names of the writers (it doesn't catch all of them yet).
-- It finds the right book when you type the title a bit differently, so "non violent communication" still gives you "Nonviolent communication".
-- It tells you when the list is from an older edition and the catalogue knows a newer one.
-- When there is no list it says "Not found", and that has its own exit code, so another program can tell it from a real error.
-
-## Try it in a minute
-
-You don't need the big download to try it. Install the Blood compiler first, [docs/toolchain.md](docs/toolchain.md) shows how, then:
+Install the Blood compiler, see [docs/toolchain.md](docs/toolchain.md). Then:
 
 ```
 git clone https://github.com/regahr/tomeseek
@@ -35,11 +29,11 @@ tools/try.sh
 TOMESEEK_HOME=~/.tomeseek-try ./tomeseek chapters "Hedy's folly"
 ```
 
-`tools/try.sh` loads the 200 real records that are in this repository, in a folder of their own. With so few books, nearly every other title is "Not found". Some that work: "The elements", "Oceans of wine", "Waveform", "The fairy of the snows".
+`tools/try.sh` loads the 200 sample records of this repository into their own folder, so you can try the tool without the big download. Other titles in the sample: "The elements", "Oceans of wine", "Waveform", "The fairy of the snows".
 
-## Get all the books
+## Full catalogue
 
-The full catalogue holds about 600,000 lists. You make it once. It needs Python 3 with the `duckdb` package, and it downloads several GB. What stays in the end is a bit under 1 GB.
+About 600,000 lists. You build it once, with Python 3 and the `duckdb` package. It downloads several GB, and the result is a bit under 1 GB.
 
 ```
 python3 pack/recipe.py --work <folder> --out <folder>
@@ -48,7 +42,7 @@ python3 pack/recipe.py --work <folder> --out <folder>
 
 `--work` keeps the downloads. `--out` gets the pack and its `manifest.json`, and the two must stay in the same folder. Each step keeps its result, so a second run skips what is done. The load checks the pack against the manifest before it changes anything.
 
-Did you update tomeseek? Load the pack again. A catalogue from an earlier version doesn't have the new columns.
+After an update of tomeseek, load the pack again. A catalogue from an earlier version doesn't have the new columns.
 
 ## Commands
 
@@ -63,10 +57,10 @@ Did you update tomeseek? Load the pack again. A catalogue from an earlier versio
 
 Add `--json` to `chapters` to print the answer as JSON for a program.
 
-### Use it from your own app
+## Use it from another program
 
-- For one book: `tomeseek chapters "<title>" --json`, and look at the exit code.
-- For all books: `tomeseek export books.db` gives you one SQLite file with one row for each book. The columns are in [docs/rules.md](docs/rules.md).
+- One book: `tomeseek chapters "<title>" --json`, then read the exit code.
+- All books: `tomeseek export books.db`. The columns are in [docs/rules.md](docs/rules.md).
 
 ## Exit codes
 
@@ -78,39 +72,25 @@ Add `--json` to `chapters` to print the answer as JSON for a program.
 | 3 | The catalogue is missing or damaged, a load failed, or a file could not be written. |
 | 4 | More than one book has this title. Add `--by "<writer>"`, or use `--isbn`. |
 
-## What it's bad at
+## Limits
 
-- Most books give "Not found". The catalogue has no chapters for them.
-- Some lists are wrong. In the check of version 0.2.0, 9 of 200 random lists were not the real contents of the book. That is the thing I want to get down, and [you can help](CONTRIBUTING.md).
-- A list can be from another edition than yours. Read the note under the list.
-- It doesn't repair anything, so a typing mistake in the record is also in the answer.
-- It doesn't read web pages. I checked 15 books that it didn't have, and only 3 had their chapters on an open official page, so I left that out.
-- Blood is pre-alpha, and so is tomeseek. Any version can break things, see the [changelog](CHANGELOG.md). Don't build anything important on it yet.
+- Most books give "Not found", because the catalogue has no chapters for them.
+- Some lists are wrong. In the check of version 0.2.0, 9 of 200 random lists were not the real contents of the book.
+- A list can be from another edition than yours. The note under the list says which editions the catalogue knows.
+- Names are copied as they stand in the record, with their typing mistakes.
+- It doesn't read web pages.
 
-### What "stands on a line" means
-
-The catalogue stores each list as lines of text. The tool cuts each chapter name out of its line. It can remove a number, spaces and dots at the ends of the name. It never changes a letter.
-
-Before it prints a list, the tool checks that each name stands on its own line. If one name does not, the tool prints an error and no list.
-
-This check does not prove that the list is the same as the list in the printed book. It only proves that the names come from the saved line.
-
-Details are in [docs/rules.md](docs/rules.md).
-
-## What's next
-
-1. Halve uses it for real. It doesn't yet.
-2. Fewer wrong lists.
-
-## Help me find the wrong lists
-
-Look up a book that you own. If the list is wrong, [send it to me](https://github.com/regahr/tomeseek/issues/new?template=wrong-list.yml). You need no Blood and no code for that, and right now it helps more than anything else. The rest is in [CONTRIBUTING.md](CONTRIBUTING.md).
-
-The code is written with AI agents. I make the decisions.
+Before it prints a list, the tool checks that each name stands in the saved record. This proves that the names come from the record, not that the record matches the printed book. See [docs/rules.md](docs/rules.md).
 
 ## Data folder
 
 tomeseek keeps its files in `~/.tomeseek`. Set the `TOMESEEK_HOME` variable to use another folder. The main file is `catalogue.db`. A load also uses `catalogue.new.db` and `load.lock` for a short time. An export uses `export.lock` for a short time, and writes a temporary file beside the export file.
+
+## Contributing
+
+The most useful thing is a wrong list: look up a book that you own, and [report the list](https://github.com/regahr/tomeseek/issues/new?template=wrong-list.yml) if it is wrong. No code needed. For the rest, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+The code is written with AI agents.
 
 ## Licence
 
