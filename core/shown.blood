@@ -1,0 +1,38 @@
+namespace tome_core
+
+/// The number of a label: "3", "3." and "Chapter 3" are 3.
+priv fn number_of(label: str) -> Option<u64> {
+    let words = label.split(" ")
+    if words.len() == 0 { return .None }
+    let last: str = words[words.len() - 1].clone()
+    while last.ends_with(".") { last = last[0..last.len() - 1].clone() }
+    if last.len() > 6 || !is_digits(last) { return .None }
+    .Some(std.num.parse_u64(last) ?? 0)
+}
+
+/// One line of an answer. `n` is 0 when the line has no number.
+pub struct Shown {
+    pub n: u64
+    pub mark: str
+    pub label: str
+    pub name: str
+}
+
+/// The lines to show, without front and back matter. `.None` when a name does not stand on its saved line.
+pub fn shown_lines(text: str, marks: str) -> Option<Vec<Shown>> {
+    let kinds: [u8] = marks
+    let out: Vec<Shown> = []
+    let at: u64 = 0
+    for line in text.split("\n") {
+        if at >= kinds.len() { return .None }
+        let kind = kinds[at]
+        at += 1
+        if kind == 'x' { continue }
+        let c = cut(line)
+        // The last step before the print: each name must stand on its line.
+        if !stands(line, c.name) { return .None }
+        out.push(Shown { n: number_of(c.label) ?? 0, mark: if kind == 'p' { "p" } else { "c" }, label: c.label.clone(), name: c.name.clone() })
+    }
+    if at != kinds.len() { return .None }
+    .Some(move out)
+}

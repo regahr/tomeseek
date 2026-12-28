@@ -193,3 +193,54 @@ pub fn near_title(typed_full: str, k_main: str) -> bool {
     for w in typed.items_view() { if have.contains(w) { present += 1 } }
     typed.len() > 0 && present * 10 >= typed.len() * 8 && k_main.split(" ").len() <= typed.len() * 2
 }
+
+/// The title key under which the export saves a record: the key that a look-up compares, with no
+/// spaces. A book about a book, and a record with no writer, keep the full title: a look-up gives
+/// them only for that.
+pub fn export_title(rec: Rec) -> str {
+    if rec.writer.len() == 0 || about_a_book(rec, rec.k_main) { return joined(rec.k_full) }
+    joined(rec.k_main)
+}
+
+/// Groups of indexes of `recs` that are one row of the export: one book under one title key.
+/// `titles[i]` is `export_title(recs[i])`. The rule for one book is the rule of `books`.
+pub fn export_books(recs: [Rec], titles: [str]) -> Vec<Vec<u64>> {
+    let up: Vec<u64> = []
+    for i in 0..recs.len() { up.push(i) }
+    // Millions of keys that come from outside. A sort puts equal keys side by side, and no text
+    // from outside can make it slow, as it can make a hash table slow.
+    let keys: Vec<str> = []
+    for i in 0..recs.len() {
+        if recs[i].writer.len() == 0 { keys.push("n\t${titles[i]}\t$i"); continue }
+        if recs[i].work.len() > 0 { keys.push("w\t${recs[i].work}:${titles[i]}\t$i") }
+        for s in surnames(recs[i].writer) { keys.push("s\t$s:${titles[i]}\t$i") }
+    }
+    keys.sort()
+    let last = ""
+    let first: u64 = 0
+    for k in keys {
+        let parts = k.split("\t")
+        let group = "${parts[0]}\t${parts[1]}"
+        let i = std.num.parse_u64(parts[2]) ?? 0
+        if group == last {
+            let a = root(mut up, i)
+            let b = root(mut up, first)
+            if a != b { up[a] = b }
+        } else {
+            last = group
+            first = i
+        }
+    }
+    let out: Vec<Vec<u64>> = []
+    let place = Map.new<u64, u64>()
+    for i in 0..recs.len() {
+        let r = root(mut up, i)
+        if place.lookup(r) is .Some(at) {
+            out[at].push(i)
+        } else {
+            place.insert(r, out.len())
+            out.push([i])
+        }
+    }
+    out
+}

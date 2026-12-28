@@ -1,0 +1,89 @@
+namespace tome_store
+
+// The export for a program that reads one small database. Made-up books and writers.
+
+fn made(recs: [TRec]) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, LoadError, CatalogueError, ExportError } {
+    let dir = loaded(recs)?
+    let _ = export("$dir/home", "$dir/out.db")?
+    dir
+}
+
+/// One text for each row, its columns divided by "~".
+fn table(path: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(path)?
+    defer bsqlite.Database.close(move db)
+    let rows = db.query("SELECT key, k_main, writer_words, title, subtitle, writer, edition, CAST(year AS TEXT), lang, chapters, address FROM book ORDER BY key, address")?
+    let out = ""
+    for r in 0..rows.len() {
+        for c in 0..11u64 {
+            if rows.cell(r, c) is .Some(v) { if v.as_str() is .Some(s) { out.push(s) } }
+            if c < 10 { out.push("~") }
+        }
+        out.push("\n")
+    }
+    out
+}
+
+test "export: one row for each book, with the edition that the look-up shows" {
+    provide { std.sys.Host } {
+        let old = TRec { key: "/books/OL1M", title: "Calm Sea", writer: "Al Writer", year: 2001, toc: five() }
+        let new = TRec { key: "/books/OL2M", title: "Calm sea", subtitle: "songs", writer: "Al Writer", year: 2009, edition: "2nd ed.", toc: toc(["Preface|", "1|Morning song", "2|Night song", "3|River song", "4|Stone song", "5|Wind song", "Index|"]) }
+        let dir = made([old, new, TRec { key: "/books/OL3M", title: "Numbers only", writer: "Al Writer", toc: toc(["One", "Two"]) }])?
+        let want = "calmsea|writer~calmsea~al writer~Calm sea~songs~Al Writer~2nd ed.~2009~eng~[{\"label\":\"1\",\"name\":\"Morning song\",\"mark\":\"c\"},{\"label\":\"2\",\"name\":\"Night song\",\"mark\":\"c\"},{\"label\":\"3\",\"name\":\"River song\",\"mark\":\"c\"},{\"label\":\"4\",\"name\":\"Stone song\",\"mark\":\"c\"},{\"label\":\"5\",\"name\":\"Wind song\",\"mark\":\"c\"}]~https://openlibrary.org/books/OL2M\n"
+        assert table("$dir/out.db")? == want
+        done(dir)
+    }
+}
+
+test "export: two writers of one title are two rows, and a book about a book has its full key" {
+    provide { std.sys.Host } {
+        let dir = made([book("/books/OL1M", "Total Rowing", "Gail Goodwin"), book("/books/OL2M", "Total rowing", "Mo Mikvah"), book("/books/OL3M", "Deep water: a study guide", "Al Writer"), TRec { key: "/books/OL4M", title: "Old tales", toc: five() }])?
+        let keys = ""
+        for line in table("$dir/out.db")?.split("\n") {
+            if line.len() == 0 { continue }
+            let c = line.split("~")
+            keys.push("${c[0]},${c[1]},${c[2]};")
+        }
+        assert keys == "deepwaterastudyguide|writer,deepwaterastudyguide,al writer;oldtales|,oldtales,;totalrowing|goodwin,totalrowing,gail goodwin;totalrowing|mikvah,totalrowing,mikvah mo;"
+        done(dir)
+    }
+}
+
+test "export: the words of each writer of the book, and the counts" {
+    provide { std.sys.Host } {
+        let one = TRec { key: "/books/OL1M", title: "Calm sea", writer: "Jo Keys; Al Writer", year: 2001, toc: five() }
+        let two = TRec { key: "/books/OL2M", title: "Calm sea", writer: "Al Writer", year: 2009, toc: five() }
+        let ind = TRec { key: "/books/OL3M", title: "Laut tenang", writer: "Budi Santoso", lang: "ind", toc: five() }
+        let dir = loaded([one, two, ind])?
+        let report = export("$dir/home", "$dir/out.db")?
+        assert report.rows == 2
+        assert report.bytes > 0 && report.longest_json > 100 && report.largest_row > report.longest_json
+        assert report.langs.len() == 2
+        assert table("$dir/out.db")?.contains("~al jo keys writer~")
+        done(dir)
+    }
+}
+
+test "export: a second export replaces the file and leaves no other file" {
+    provide { std.sys.Host } {
+        let dir = made([book("/books/OL1M", "Calm sea", "Al Writer")])?
+        let _ = export("$dir/home", "$dir/out.db")?
+        assert table("$dir/out.db")?.split("\n").len() == 2
+        assert !(std.sys.Fs.exists("$dir/out.db.export-new") ?? true)
+        done(dir)
+    }
+}
+
+test "export: a file that is not an export is never replaced" {
+    provide { std.sys.Host } {
+        let dir = loaded([book("/books/OL1M", "Calm sea", "Al Writer")])?
+        std.sys.write_text("$dir/notes.txt", "my notes")?
+        for target in ["$dir/home/catalogue.db", "$dir/notes.txt"] {
+            let refused = match (try export("$dir/home", target.clone())) { .Ok(_) => false, .Err(e) => e is .NotOurs }
+            assert refused
+        }
+        assert title_kind(dir, "Calm sea", "Writer")? == "list https://openlibrary.org/books/OL1M"
+        assert std.sys.Fs.lstat("$dir/notes.txt")?.len == 8
+        done(dir)
+    }
+}

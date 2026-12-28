@@ -26,44 +26,7 @@ priv fn head_line(title: str, subtitle: str, writer: str, year: u64, edition: st
     out
 }
 
-/// The number of a label: "3", "3." and "Chapter 3" are 3.
-priv fn number_of(label: str) -> Option<u64> {
-    let words = label.split(" ")
-    if words.len() == 0 { return .None }
-    let last: str = words[words.len() - 1].clone()
-    while last.ends_with(".") { last = last[0..last.len() - 1].clone() }
-    if last.len() > 6 || !tome_core.is_digits(last) { return .None }
-    .Some(std.num.parse_u64(last) ?? 0)
-}
-
-/// One line of the answer. `n` is 0 when the line has no number.
-priv struct Row {
-    n: u64
-    mark: str
-    label: str
-    name: str
-}
-
-/// The lines to show. `.None` when a name does not stand on its saved line.
-priv fn rows(text: str, marks: str) -> Option<Vec<Row>> {
-    let kinds: [u8] = marks
-    let out: Vec<Row> = []
-    let at: u64 = 0
-    for line in text.split("\n") {
-        if at >= kinds.len() { return .None }
-        let kind = kinds[at]
-        at += 1
-        if kind == 'x' { continue }
-        let c = tome_core.cut(line)
-        // The last step before the print: each name must stand on its line.
-        if !tome_core.stands(line, c.name) { return .None }
-        out.push(Row { n: number_of(c.label) ?? 0, mark: if kind == 'p' { "p" } else { "c" }, label: c.label.clone(), name: c.name.clone() })
-    }
-    if at != kinds.len() { return .None }
-    .Some(move out)
-}
-
-priv fn count_line(rows: [Row]) -> str {
+priv fn count_line(rows: [tome_core.Shown]) -> str {
     let names: u64 = 0
     let numbered: u64 = 0
     let in_order = true
@@ -147,7 +110,7 @@ struct JsonChoices {
 }
 
 priv fn print_list(f: tome_store.Found, asked: str, json: bool, mut out: std.bytes.Bytes) -> u8 {
-    let .Some(shown) = rows(f.text, f.marks) else {
+    let .Some(shown) = tome_core.shown_lines(f.text, f.marks) else {
         say(mut out, "Error: a name does not stand on its saved line. No list is shown. Load the catalogue again.")
         return CANNOT
     }

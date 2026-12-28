@@ -1,0 +1,215 @@
+namespace tome_store
+
+// The export: one small database for a program, with one row for each book. The row holds the
+// edition that the look-up shows for the title and the writer with no other words.
+
+/// The rows and bytes of one language code.
+pub struct LangSize {
+    pub lang: str
+    pub rows: u64
+    pub bytes: u64
+}
+
+/// What an export says at its end. `bytes` is the size of the file. The row sizes count the text
+/// of the fields, without the cost of the database around them.
+pub struct ExportReport {
+    pub rows: u64 = 0
+    pub bytes: u64 = 0
+    pub largest_row: u64 = 0
+    pub longest_json: u64 = 0
+    pub langs: Vec<LangSize> = []
+}
+
+/// `NotOurs`: the target exists and is not an export, thus it is not replaced.
+pub enum ExportError { Missing, Damaged, Moved, Busy, NotOurs, Disk }
+
+@derive(std.Json)
+priv struct Chapter {
+    pub label: str
+    pub name: str
+    pub mark: str
+}
+
+priv const EXPORT_SCHEMA: str = "PRAGMA journal_mode=DELETE;
+CREATE TABLE book (key TEXT NOT NULL, k_main TEXT NOT NULL, writer_words TEXT NOT NULL, title TEXT NOT NULL, subtitle TEXT, writer TEXT, edition TEXT, year INTEGER, lang TEXT, chapters TEXT NOT NULL, address TEXT NOT NULL);"
+
+priv const EXPORT_INDEXES: str = "CREATE INDEX book_key ON book(key);
+CREATE INDEX book_main ON book(k_main);"
+
+priv const INSERT_BOOK: str = "INSERT INTO book VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)"
+
+/// The light columns of every record, for the choice. The full columns are read later, only for
+/// the records that were chosen.
+priv const CHOICE_SQL: str = "SELECT id,number,work,title,writer,year,lang,k_full,k_main,parts,subtitle,edition FROM doc"
+priv const ROW_SQL: str = "SELECT id,title,subtitle,writer,edition,year,lang,text,marks,address FROM doc"
+
+/// The row that one chosen record becomes.
+priv struct Pick {
+    title_key: str
+    writer_words: str
+}
+
+priv fn read_fail(e: bsqlite.Error) -> ExportError {
+    if e is .Busy { .Moved } else { .Damaged }
+}
+
+priv fn write_fail(e: bsqlite.Error) -> ExportError {
+    if e is .Full { .Disk } else if e is .Io { .Disk } else { .Damaged }
+}
+
+priv fn column_text(st: bsqlite.Statement, c: u32) -> str fails { ExportError } {
+    let v = try { st.column(c)? } catch { e => fail read_fail(e) }
+    if v.as_str() is .Some(s) { return s.clone() }
+    ""
+}
+
+priv fn column_number(st: bsqlite.Statement, c: u32) -> u64 fails { ExportError } {
+    let v = try { st.column(c)? } catch { e => fail read_fail(e) }
+    if v.as_i64() is .Some(n) { if n > 0 { return n.to_u64() } }
+    0
+}
+
+priv fn next_row(mut st: bsqlite.Statement, mut db: bsqlite.Database) -> bool needs { std.sys.Fs } fails { ExportError } {
+    try { st.step(mut db)? == .Row } catch { e => fail read_fail(e) }
+}
+
+/// The words, each one time, in a fixed order.
+priv fn sorted_words(words: [str]) -> str {
+    let seen = Set.new<str>()
+    let out: Vec<str> = []
+    for w in words { if seen.insert(w.clone()) { out.push(w.clone()) } }
+    out.sort()
+    std.text.join(out, " ")
+}
+
+/// Which records become a row, by their ids.
+priv fn choose(mut db: bsqlite.Database) -> Map<u64, Pick> needs { std.sys.Fs } fails { ExportError } {
+    let st = try { db.prepare(CHOICE_SQL)? } catch { e => fail read_fail(e) }
+    defer finish(move st, mut db)
+    let ids: Vec<u64> = []
+    let recs: Vec<tome_core.Rec> = []
+    let titles: Vec<str> = []
+    while next_row(mut st, mut db)? {
+        ids.push(column_number(st, 0)?)
+        let rec = tome_core.Rec {
+            number: column_number(st, 1)?, work: column_text(st, 2)?, title: column_text(st, 3)?, writer: column_text(st, 4)?,
+            year: column_number(st, 5)?, lang: column_text(st, 6)?, k_full: column_text(st, 7)?, k_main: column_text(st, 8)?,
+            has_parts: column_number(st, 9)? == 1, subtitle: column_text(st, 10)?, edition: column_text(st, 11)?,
+        }
+        titles.push(tome_core.export_title(rec))
+        recs.push(move rec)
+    }
+    let picks = Map.new<u64, Pick>()
+    let plain = tome_core.Ask { title: "" }
+    for group in tome_core.export_books(recs.view_of(), titles.view_of()) {
+        let winner = tome_core.best(plain, recs.view_of(), group.view_of())
+        // A typed writer fits a book when one record of the book has the surname.
+        let words: Vec<str> = []
+        for i in group { for w in tome_core.name_words(recs[i].writer) { words.push(w.clone()) } }
+        picks.insert(ids[winner], Pick { title_key: titles[winner].clone(), writer_words: sorted_words(words.view_of()) })
+    }
+    picks
+}
+
+priv fn count_lang(mut report: ExportReport, mut places: Map<str, u64>, lang: str, bytes: u64) {
+    let name: str = if lang.len() == 0 { "(none)" } else { lang.clone() }
+    if places.lookup(name) is .Some(at) {
+        report.langs[at].rows += 1
+        report.langs[at].bytes += bytes
+    } else {
+        places.insert(name.clone(), report.langs.len())
+        report.langs.push(LangSize { lang: name, rows: 1, bytes })
+    }
+}
+
+/// Writes the rows of the chosen records into `out`.
+priv fn write_books(mut db: bsqlite.Database, mut out: bsqlite.Database, mut add: bsqlite.Statement, picks: Map<u64, Pick>, mut report: ExportReport) needs { std.sys.Fs } fails { ExportError } {
+    let st = try { db.prepare(ROW_SQL)? } catch { e => fail read_fail(e) }
+    defer finish(move st, mut db)
+    let places = Map.new<str, u64>()
+    try { let _ = out.exec("BEGIN")? } catch { e => fail write_fail(e) }
+    while next_row(mut st, mut db)? {
+        let id = column_number(st, 0)?
+        let .Some(pick) = picks.lookup(id) else { continue }
+        let title = column_text(st, 1)?
+        let subtitle = column_text(st, 2)?
+        let writer = column_text(st, 3)?
+        let edition = column_text(st, 4)?
+        let year = column_number(st, 5)?
+        let lang = column_text(st, 6)?
+        let text = column_text(st, 7)?
+        let marks = column_text(st, 8)?
+        let address = column_text(st, 9)?
+        let .Some(shown) = tome_core.shown_lines(text, marks) else { fail .Damaged }
+        let chapters: Vec<Chapter> = []
+        for r in shown { chapters.push(Chapter { label: r.label.clone(), name: r.name.clone(), mark: r.mark.clone() }) }
+        let json = std.json.encode(chapters)
+        let key = "${pick.title_key}|${sorted_words(tome_core.surnames(writer).view_of())}"
+        let size = key.len() + pick.title_key.len() + pick.writer_words.len() + title.len() + subtitle.len() + writer.len() + edition.len() + lang.len() + json.len() + address.len() + 8
+        report.rows += 1
+        report.largest_row = std.num.max(report.largest_row, size)
+        report.longest_json = std.num.max(report.longest_json, json.len())
+        count_lang(mut report, mut places, lang, size)
+        try {
+            let values = [bsqlite.OwnedVal.text(key), bsqlite.OwnedVal.text(pick.title_key.clone()), bsqlite.OwnedVal.text(pick.writer_words.clone()), bsqlite.OwnedVal.text(title), bsqlite.OwnedVal.text(subtitle), bsqlite.OwnedVal.text(writer), bsqlite.OwnedVal.text(edition), bsqlite.OwnedVal.Int(year.to_i64()), bsqlite.OwnedVal.text(lang), bsqlite.OwnedVal.text(json), bsqlite.OwnedVal.text(address)]
+            for i in 0..values.len() { add.bind((i + 1).to_u32(), values[i])? }
+            while add.step(mut out)? == .Row { () }
+            add.reset(mut out)?
+            if report.rows % BATCH == 0 { let _ = out.exec("COMMIT; BEGIN")? }
+        } catch { e => fail write_fail(e) }
+    }
+    try { let _ = out.exec("COMMIT")? } catch { e => fail write_fail(e) }
+}
+
+priv fn build_export(mut db: bsqlite.Database, path: str) -> ExportReport needs { std.sys.Fs } fails { ExportError } {
+    let picks = choose(mut db)?
+    let report = ExportReport {}
+    let out: bsqlite.Database = try { bsqlite.Database.open_rw(path)? } catch { e => fail write_fail(e) }
+    defer bsqlite.Database.close(move out)
+    try { let _ = out.exec(EXPORT_SCHEMA)? } catch { e => fail write_fail(e) }
+    let add = try { out.prepare(INSERT_BOOK)? } catch { e => fail write_fail(e) }
+    defer finish(move add, mut out)
+    write_books(mut db, mut out, mut add, picks, mut report)?
+    try { let _ = out.exec(EXPORT_INDEXES)? } catch { e => fail write_fail(e) }
+    report
+}
+
+/// True when the file at `path` is an export: the only kind of file that an export replaces.
+priv fn is_export(path: str) -> bool needs { std.sys.Fs } {
+    let db: bsqlite.Database = try { bsqlite.Database.open(path)? } catch { _ => return false }
+    defer bsqlite.Database.close(move db)
+    let found = try { db.query("SELECT key, k_main, writer_words, chapters FROM book LIMIT 1")? } catch { _ => return false }
+    found.len() <= 1
+}
+
+priv fn remove_temporary(path: str) needs { std.sys.Fs } {
+    for name in [path.clone(), "$path-journal", "$path-wal", "$path-shm"] {
+        try { std.sys.Fs.remove(name)? } catch { std.sys.IoError { .. } => () }
+    }
+}
+
+/// Makes the export `file` from the catalogue in `home`. It writes a temporary file beside it,
+/// checks it, and renames it. An old export stays until then.
+pub fn export(home: str, file: str) -> ExportReport needs { std.sys.Fs } fails { ExportError } {
+    let source = "$home/catalogue.db"
+    if !(std.sys.Fs.exists(source) ?? false) { fail .Missing }
+    if (std.sys.Fs.exists(file) ?? true) && !is_export(file) { fail .NotOurs }
+    // One export at a time, thus two of them never write the same temporary file.
+    let lock: std.os.Fd = try { std.sys.Fs.open("$home/export.lock", std.sys.OpenHow.ReadWriteCreateNoFollow)? } catch {
+        std.sys.IoError { .. } => fail .Disk,
+    }
+    defer std.sys.Fs.close_quiet(move lock)
+    try { std.sys.Fs.lock(lock, std.os.FlockMode.ExclusiveNonBlocking)? } catch {
+        std.sys.IoError { .. } => fail .Busy,
+    }
+    let fresh = "$file.export-new"
+    remove_temporary(fresh)
+    errdefer remove_temporary(fresh)
+    let db: bsqlite.Database = try { bsqlite.Database.open(source)? } catch { e => fail read_fail(e) }
+    defer bsqlite.Database.close(move db)
+    let report = build_export(mut db, fresh)?
+    try { check(fresh)? } catch { _ => fail .Damaged }
+    try { std.sys.Fs.rename(fresh, file)? } catch { std.sys.IoError { .. } => fail .Disk }
+    report.bytes = try { std.sys.Fs.lstat(file)?.len } catch { std.sys.IoError { .. } => fail .Disk }
+    report
+}
