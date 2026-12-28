@@ -15,6 +15,7 @@ priv fn usage(mut out: std.bytes.Bytes, what: str) -> u8 {
     say(mut out, "Example: tomeseek chapters \"Advanced Marathoning\" --by \"Pete Pfitzinger\"")
     say(mut out, "         tomeseek chapters --isbn 9780736074605")
     say(mut out, "         tomeseek load catalogue-2026-02-v1.jsonl.gz")
+    say(mut out, "         tomeseek export halve.db")
     USAGE
 }
 
@@ -54,7 +55,7 @@ priv fn read_args(args: [str]) -> Option<Args> {
 
 /// Runs one command. Puts all printed text into `out` and gives the exit code.
 pub fn run(args: [str], home: str, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Fs, std.sys.Clock } {
-    if args.len() == 0 { return usage(mut out, "Type a command: load, chapters, sample or time.") }
+    if args.len() == 0 { return usage(mut out, "Type a command: load, chapters, sample, time or export.") }
     let .Some(a) = read_args(args) else { return usage(mut out, "An option is not known or has no value.") }
     let command = args[0].clone()
     if command == "chapters" {
@@ -66,6 +67,9 @@ pub fn run(args: [str], home: str, mut out: std.bytes.Bytes) -> u8 needs { std.s
         run_sample(a, home, mut out)
     } else if command == "time" {
         run_time(a, home, mut out)
+    } else if command == "export" {
+        if a.free.len() != 1 { return usage(mut out, "Name one file for the export.") }
+        run_export(a.free[0], home, mut out)
     } else {
         usage(mut out, "This command is not known.")
     }
@@ -120,6 +124,32 @@ priv fn run_load(pack: str, home: str, mut out: std.bytes.Bytes) -> u8 needs { s
     say(mut out, "broken lines: ${report.broken}")
     if report.broken == 1 { say(mut out, "1 line was not readable.") }
     else if report.broken > 1 { say(mut out, "${report.broken} lines were not readable.") }
+    0
+}
+
+priv fn export_trouble(e: tome_store.ExportError, file: str) -> str {
+    match e {
+        .Missing => "There is no catalogue yet. Load it with: tomeseek load catalogue-2026-02-v1.jsonl.gz",
+        .Damaged => "The catalogue is damaged, or the export did not pass its check.",
+        .Moved => "The catalogue changed while the tool read it. Type the command again.",
+        .Busy => "Another export is in progress.",
+        .NotOurs => "The file $file exists and is not an export. The tool does not replace it.",
+        .Disk => "The disk refused a write. It is possible that the disk is full.",
+    }
+}
+
+priv fn run_export(file: str, home: str, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Fs } {
+    let report: tome_store.ExportReport = try { tome_store.export(home, file)? } catch {
+        e => {
+            say(mut out, export_trouble(e, file))
+            return CANNOT
+        }
+    }
+    say(mut out, "rows: ${report.rows}")
+    say(mut out, "file: ${report.bytes} bytes")
+    say(mut out, "largest row: ${report.largest_row} bytes")
+    say(mut out, "longest chapter list: ${report.longest_json} bytes")
+    for l in report.langs { say(mut out, "  ${l.lang}: ${l.rows} rows, ${l.bytes} bytes") }
     0
 }
 

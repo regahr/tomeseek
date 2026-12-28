@@ -400,3 +400,31 @@ test "the edition that the person typed wins over a newer one" {
         done(dir)
     }
 }
+
+// The export command (2026-12-28).
+
+test "export command: writes the file and says its size" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        let r = ask("$dir/home", ["export", "$dir/halve.db"])
+        assert r.code == 0
+        assert r.text.contains("rows: ")
+        assert r.text.contains("largest row: ")
+        assert r.text.contains("longest chapter list: ")
+        assert r.text.contains("  eng: ")
+        assert std.sys.Fs.lstat("$dir/halve.db")?.len > 0
+        done(dir)
+    }
+}
+
+test "export command: wrong use and a file of another kind" {
+    provide { std.sys.Host } {
+        let dir = loaded(base_records())?
+        assert ask("$dir/home", ["export"]).code == 2
+        let r = ask("$dir/home", ["export", "$dir/home/catalogue.db"])
+        assert r.code == 3
+        assert r.text.contains("is not an export")
+        assert ask("$dir/nothing", ["export", "$dir/halve.db"]).code == 3
+        done(dir)
+    }
+}

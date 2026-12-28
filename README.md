@@ -74,6 +74,8 @@ tomeseek load <folder>/catalogue-2026-02-v1.jsonl.gz
 
 The manifest must sit beside the pack, as `manifest.json` in the same folder. The load checks the file against the manifest before it changes anything. The rules for a safe load are in [docs/rules.md](docs/rules.md).
 
+A catalogue loaded by an earlier version has not the new columns. Load the pack again after you update tomeseek.
+
 ## Commands
 
 | Command | What it does |
@@ -83,6 +85,7 @@ The manifest must sit beside the pack, as `manifest.json` in the same folder. Th
 | `tomeseek load <pack>` | Makes the catalogue file from a pack, and prints the counts. |
 | `tomeseek sample <n> --seed <number>` | Writes `<n>` random lists (1 to 200) to `sample<n>.txt` in the current folder. A second run with the same `<n>` replaces that file. |
 | `tomeseek time --look-ups <n>` | Runs `<n>` look-ups (1 to 200) and prints the times. |
+| `tomeseek export <file>` | Writes one SQLite file with one row for each book, for a program. It replaces only an earlier export. Needs a loaded catalogue. The rules are in [docs/rules.md](docs/rules.md). |
 
 Add `--json` to `chapters` to print the answer as JSON for a program.
 
@@ -98,7 +101,7 @@ Add `--json` to `chapters` to print the answer as JSON for a program.
 
 ## Data folder
 
-tomeseek keeps its files in `~/.tomeseek`. Set the `TOMESEEK_HOME` variable to use another folder. The main file is `catalogue.db`. A load also uses `catalogue.new.db` and `load.lock` for a short time.
+tomeseek keeps its files in `~/.tomeseek`. Set the `TOMESEEK_HOME` variable to use another folder. The main file is `catalogue.db`. A load also uses `catalogue.new.db` and `load.lock` for a short time. An export uses `export.lock` for a short time, and writes a temporary file beside the export file.
 
 ## Warning
 
