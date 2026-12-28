@@ -1,0 +1,32 @@
+name: Wrong list
+description: tomeseek showed a list that is not the chapters of the book
+title: "Wrong list: "
+labels: ["wrong list"]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you, this helps the most. "Not found" is not a fault, the catalogue has no chapters for most books.
+  - type: textarea
+    id: answer
+    attributes:
+      label: The command and the full answer
+      description: Paste everything, also the lines "From" and "Note". The record number is in there.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is wrong?
+      options:
+        - It is not a list of chapters (volumes, pictures, writers ...)
+        - It is the list of another book
+        - Chapters are cut in two or glued together
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: right
+    attributes:
+      label: What does the book say?
+      description: The first few chapter names are enough. Leave it empty if you don't have the book.

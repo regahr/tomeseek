@@ -1,0 +1,18 @@
+name: Something broke
+description: An error, a crash, a build that fails, or an answer that is not about a list
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you do, and what happened?
+      description: Paste the command and everything it printed.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your system and the tomeseek version
+      placeholder: macOS 26.2 on Apple silicon, tomeseek 0.2.0
+    validations:
+      required: true
