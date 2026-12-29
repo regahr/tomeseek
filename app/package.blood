@@ -2,10 +2,11 @@ Package {
     name: "tomeseek"
     version: "0.2.0"
     entry: "tomeseek.main"
-    caps: [.Fs, .Clock, .Stdio, .Env]
-    test_caps: [.Fs, .Clock, .Stdio, .Env]
+    caps: [.Fs, .Clock, .Stdio, .Env, .Process, .Net]
+    test_caps: [.Fs, .Clock, .Stdio, .Env, .Process, .Net]
     deps: [
         Dep { name: "tome_core", caps: [] }
         Dep { name: "tome_store", caps: [.Fs, .Clock, .Stdio] }
+        Dep { name: "tome_net", caps: [.Fs, .Clock, .Stdio, .Process, .Net] }
     ]
 }

@@ -1,0 +1,213 @@
+namespace tomeseek
+
+// `tomeseek read <address>`: open one page and print its list of chapters.
+
+priv const AGENT: str = "tomeseek/0.2.0"
+
+priv struct ReadArgs {
+    address: str = ""
+    title: str = ""
+    by: str = ""
+    isbn: str = ""
+    json: bool = false
+    offline: bool = false
+}
+
+priv fn parse_read(args: [str]) -> Option<ReadArgs> {
+    let a = ReadArgs {}
+    let at: u64 = 0
+    while at < args.len() {
+        let w = args[at].clone()
+        if w == "--json" { a.json = true; at += 1; continue }
+        if w == "--offline" { a.offline = true; at += 1; continue }
+        if w == "--title" || w == "--by" || w == "--isbn" {
+            if at + 1 >= args.len() { return .None }
+            let v = args[at + 1].clone()
+            if w == "--title" { a.title = v } else if w == "--by" { a.by = v } else { a.isbn = v }
+            at += 2
+            continue
+        }
+        if w.starts_with("-") || a.address.len() > 0 { return .None }
+        a.address = w
+        at += 1
+    }
+    if a.address.len() == 0 { return .None }
+    .Some(move a)
+}
+
+@derive(std.Json)
+struct ReadFrom {
+    pub source: str
+    pub address: str
+    pub how: str
+    pub seen_on: str
+    pub origin: str
+}
+
+@derive(std.Json)
+struct ReadSigns {
+    pub heading: str
+    pub heading_line: u64
+    pub title_line: u64
+    pub surname_line: u64
+    pub isbn: str
+    pub isbn_line: u64
+}
+
+@derive(std.Json)
+struct ReadName {
+    pub n: u64
+    pub label: str
+    pub name: str
+    pub line: u64
+}
+
+@derive(std.Json)
+struct ReadList {
+    pub v: u64
+    pub found: bool
+    pub read_as: str
+    pub other_lists: u64
+    @std.Json(rename: "from")
+    pub came_from: ReadFrom
+    pub signs: ReadSigns
+    pub lines: Vec<ReadName>
+}
+
+@derive(std.Json)
+struct ReadNone {
+    pub v: u64
+    pub found: bool
+    pub why: str
+    pub address: str
+}
+
+priv fn none(a: ReadArgs, why: str, mut out: std.bytes.Bytes) -> u8 {
+    let address = tome_core.clean(a.address)
+    if a.json {
+        say(mut out, std.json.encode(ReadNone { v: 1, found: false, why: why.clone(), address }))
+        return NOT_FOUND
+    }
+    say(mut out, "Not found.")
+    say(mut out, "")
+    say(mut out, "$why.")
+    say(mut out, "Address: $address")
+    NOT_FOUND
+}
+
+/// The lines of the page, or why the tool does not read this kind of page.
+priv fn lines_of(page: tome_net.Opened) -> Vec<tome_core.PageLine> fails { tome_net.NotOpened } {
+    let kind = ""
+    for c in page.kind.chars() { kind.push_char(std.text.lower_char(std.text.Char(c))) }
+    let before = page.path.split("?")
+    let path = ""
+    for c in before[0].chars() { path.push_char(std.text.lower_char(std.text.Char(c))) }
+    let start: str = page.body.trim().clone()
+    if kind.contains("html") || start.starts_with("<!DOCTYPE") || start.starts_with("<!doctype") || start.starts_with("<html") {
+        fail .Why { text: "The page is HTML, and this version reads only Markdown and notebooks" }
+    }
+    if path.ends_with(".ipynb") {
+        return try { tome_core.notebook_lines(page.body)? } catch { tome_core.BadNotebook {} => fail .Why { text: "The page is not a readable notebook" } }
+    }
+    if !(path.ends_with(".md") || path.ends_with(".markdown") || path.ends_with(".txt") || kind.starts_with("text/plain") || kind.starts_with("text/markdown")) {
+        fail .Why { text: "This version reads only Markdown and notebooks" }
+    }
+    tome_core.markdown_lines(page.body)
+}
+
+priv fn sign_text(what: str, typed: bool, line: u64) -> str {
+    if line > 0 { "$what on line $line" }
+    else if typed { "$what not on the page" }
+    else { "$what not typed" }
+}
+
+priv fn sum_of(body: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.crypto.sha256(std.bytes.of_str(body).view_of()) { out.push_hex(b.to_u64(), 2, std.enc.Case.Lower) }
+    out.to_str() ?? ""
+}
+
+priv fn print_read(a: ReadArgs, page: tome_net.Opened, c: tome_core.Contents, s: tome_core.Signs, mut out: std.bytes.Bytes) -> u8 {
+    let seconds = page.at_ms / 1000
+    if a.json {
+        let names: Vec<ReadName> = []
+        for x in c.chapters { names.push(ReadName { n: x.n, label: x.label.clone(), name: x.name.clone(), line: x.line }) }
+        let host = page.address.split("/")
+        say(mut out, std.json.encode(ReadList {
+            v: 1, found: true, read_as: c.read_as.clone(), other_lists: c.other_lists,
+            came_from: ReadFrom { source: host[2].clone(), address: page.address.clone(), how: "opened", seen_on: tome_core.iso_day(seconds), origin: sum_of(page.body) },
+            signs: ReadSigns { heading: s.heading.clone(), heading_line: s.heading_line, title_line: s.title_line, surname_line: s.surname_line, isbn: s.isbn.clone(), isbn_line: s.isbn_line },
+            lines: names,
+        }))
+        return 0
+    }
+    if s.heading.len() > 0 {
+        say(mut out, "Page heading (line ${s.heading_line}): ${s.heading}")
+        say(mut out, "")
+    }
+    let next: u64 = 1
+    let in_order = true
+    for x in c.chapters {
+        if x.n != next { in_order = false }
+        next = x.n + 1
+        let pad: str = if x.n < 10 { "  " } else if x.n < 100 { " " } else { "" }
+        say(mut out, "  $pad${x.n}  ${x.name}  (line ${x.line})")
+    }
+    say(mut out, "")
+    let count = c.chapters.len()
+    if in_order { say(mut out, "$count names, numbered 1 to $count with no gap.") }
+    else { say(mut out, "$count names. The numbers do not go from 1 with no gap.") }
+    say(mut out, "Read as: ${c.read_as}.")
+    say(mut out, "From:  ${page.address}")
+    say(mut out, "Seen:  page opened on ${tome_core.day(seconds)} (UTC).")
+    let isbn: str = if s.isbn.len() > 0 { "ISBN ${s.isbn}" } else { "ISBN" }
+    say(mut out, "Signs: ${sign_text("title", a.title.len() > 0, s.title_line)}; ${sign_text("surname", a.by.len() > 0, s.surname_line)}; ${sign_text(isbn, a.isbn.len() > 0, s.isbn_line)}.")
+    let found: u64 = 0
+    if s.title_line > 0 { found += 1 }
+    if s.surname_line > 0 { found += 1 }
+    if s.isbn_line > 0 && a.isbn.len() > 0 { found += 1 }
+    if (a.title.len() > 0 || a.by.len() > 0 || a.isbn.len() > 0) && found < 2 {
+        say(mut out, "Note:  this page does not name your book by two signs. Check that it is your book.")
+    }
+    if c.other_lists > 0 { say(mut out, "Note:  the page has ${c.other_lists} other numbered lists. They are not mixed in.") }
+    0
+}
+
+/// `tomeseek read`. `test_port` is 0 except in the test build.
+pub fn read_command(args: [str], home: str, test_port: u64, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } {
+    let .Some(a) = parse_read(args) else { return usage(mut out, "Type one address: tomeseek read <address> [--title, --by, --isbn, --json, --offline].") }
+    if a.isbn.len() > 0 && tome_core.isbn13(a.isbn) is .None { return usage(mut out, "An ISBN has 10 or 13 digits.") }
+    let policy = tome_net.Policy { agent: AGENT, offline: a.offline, test_port }
+    let page: tome_net.Opened = try { tome_net.open_page(home, policy, a.address)? } catch {
+        tome_net.NotOpened.Why { text } => return none(a, text, mut out),
+        tome_core.BadAddress { why } => {
+            say(mut out, "This address is not opened: $why.")
+            return USAGE
+        },
+        _ => {
+            say(mut out, "The file pages.db in the data folder cannot be used. It is possible that the disk is full. You can remove the file.")
+            return CANNOT
+        },
+    }
+    let lines: Vec<tome_core.PageLine> = try { lines_of(page)? } catch { tome_net.NotOpened.Why { text } => return none(a, text, mut out) }
+    let contents = tome_core.contents(lines.view_of())
+    if contents.why.len() > 0 { return none(a, "No list of chapters: ${contents.why}", mut out) }
+    // The last step before printing: each name stands on its line. The lines are in the order of
+    // the file, thus one walk over the two lists is enough.
+    let at: u64 = 0
+    for x in contents.chapters {
+        while at < lines.len() && lines[at].n < x.line { at += 1 }
+        let good = false
+        let i = at
+        while i < lines.len() && lines[i].n == x.line {
+            if tome_core.stands(lines[i].text, x.name) { good = true }
+            i += 1
+        }
+        if !good {
+            say(mut out, "Error: a name does not stand on its line. No list is shown.")
+            return CANNOT
+        }
+    }
+    let signs = tome_core.signs(lines.view_of(), a.title, a.by, a.isbn)
+    print_read(a, page, contents, signs, mut out)
+}

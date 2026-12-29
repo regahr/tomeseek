@@ -7,7 +7,8 @@ Give it the title of a book, and it gives you the names of the chapters. If it d
 
 ![A terminal. tomeseek shows the chapters of The Hungry Brain and of Nonviolent Communication, then says Not found for Designing Data-Intensive Applications.](docs/demo.gif)
 
-- Works offline, from one file on your computer. No server, no API key, no AI inside.
+- `chapters` works offline, from one file on your computer. No server, no API key, no AI inside.
+- `read` opens one page that you name and prints the numbered chapter names on it, each with its line.
 - All names come from [Open Library](https://openlibrary.org), a free library catalogue. Each answer links to its record.
 - Refuses lists that are not chapters, such as volumes of a set, page numbers or names of writers. It doesn't catch all of them yet.
 - Finds a title that is typed a bit differently: "non violent communication" gives "Nonviolent communication".
@@ -50,12 +51,21 @@ After an update of tomeseek, load the pack again. A catalogue from an earlier ve
 |---|---|
 | `tomeseek chapters "<title>" [--by "<writer>"]` | Shows the chapter names of one book. |
 | `tomeseek chapters --isbn <number>` | Shows the list of one edition, by ISBN-10 or ISBN-13. |
+| `tomeseek read <address> [--title "<title>"] [--by "<writer>"] [--isbn <number>] [--offline]` | Opens one page and prints its list of chapters. |
 | `tomeseek load <pack>` | Makes the catalogue file from a pack, and prints the counts. |
 | `tomeseek sample <n> --seed <number>` | Writes `<n>` random lists (1 to 200) to `sample<n>.txt` in the current folder. A second run with the same `<n>` replaces that file. |
 | `tomeseek time --look-ups <n>` | Runs `<n>` look-ups (1 to 200) and prints the times. |
 | `tomeseek export <file>` | Writes one SQLite file with one row for each book, for a program. It replaces only an earlier export. Needs a loaded catalogue. The rules are in [docs/rules.md](docs/rules.md). |
 
-Add `--json` to `chapters` to print the answer as JSON for a program.
+Add `--json` to `chapters` or `read` to print the answer as JSON for a program.
+
+## Read one page
+
+```
+./tomeseek read https://raw.githubusercontent.com/chiphuyen/dmls-book/main/summary.md --title "Designing Machine Learning Systems" --by "Chip Huyen"
+```
+
+It reads Markdown and Jupyter notebooks, not HTML. It prints each name with its line, the address, the day, and which of title, surname and ISBN stand on the page. It asks `robots.txt` first and waits between requests. It needs `curl` at `/usr/bin/curl`. `--offline` shows only what is saved. It does not find the page from a title. The rules are in [docs/rules.md](docs/rules.md).
 
 ## Use it from another program
 
@@ -67,9 +77,9 @@ Add `--json` to `chapters` to print the answer as JSON for a program.
 | Code | Meaning |
 |---|---|
 | 0 | A list was shown, a load finished, a sample was written, or the timing ran. |
-| 1 | Not found. |
-| 2 | Wrong use. An option is unknown, or a value is missing. |
-| 3 | The catalogue is missing or damaged, a load failed, or a file could not be written. |
+| 1 | Not found, or the page was not opened. |
+| 2 | Wrong use. An option is unknown, a value is missing, or the address is not permitted. |
+| 3 | The catalogue or `pages.db` is missing or damaged, a load failed, or a file could not be written. |
 | 4 | More than one book has this title. Add `--by "<writer>"`, or use `--isbn`. |
 
 ## Limits
@@ -78,13 +88,13 @@ Add `--json` to `chapters` to print the answer as JSON for a program.
 - Some lists are wrong. In the check of version 0.2.0, 9 of 200 random lists were not the real contents of the book.
 - A list can be from another edition than yours. The note under the list says which editions the catalogue knows.
 - Names are copied as they stand in the record, with their typing mistakes.
-- It doesn't read web pages.
+- `read` takes an address, not a title. It can read any numbered list of five or more lines as a list of chapters, so check the signs.
 
 Before it prints a list, the tool checks that each name stands in the saved record. This proves that the names come from the record, not that the record matches the printed book. See [docs/rules.md](docs/rules.md).
 
 ## Data folder
 
-tomeseek keeps its files in `~/.tomeseek`. Set the `TOMESEEK_HOME` variable to use another folder. The main file is `catalogue.db`. A load also uses `catalogue.new.db` and `load.lock` for a short time. An export uses `export.lock` for a short time, and writes a temporary file beside the export file.
+tomeseek keeps its files in `~/.tomeseek`. Set the `TOMESEEK_HOME` variable to use another folder. The main file is `catalogue.db`. A load also uses `catalogue.new.db` and `load.lock` for a short time. `read` keeps opened pages and the time of the last request to each host in `pages.db`, with `pages.lock` and one `host.<name>.lock` for each host. An export uses `export.lock` for a short time, and writes a temporary file beside the export file.
 
 ## Contributing
 

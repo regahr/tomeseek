@@ -2,6 +2,12 @@
 
 Each work session that changes the tool gets its own version, its own tag and its own entry here. Before 1.0, any version can break things.
 
+## Unreleased
+
+- New command: `tomeseek read <address>` opens one page (Markdown or a Jupyter notebook) and prints its numbered chapter names, each with its line.
+- It asks `robots.txt` first, keeps a gap between requests to a host, leaves a host that refuses, and saves pages in `pages.db`.
+- It opens only public https addresses. It needs `curl`.
+
 ## 0.2.0 (2026-12-28)
 
 - Fewer odd lists. The list rule refuses more kinds of volume sets.

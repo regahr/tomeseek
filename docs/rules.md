@@ -124,6 +124,42 @@ Records are one book when they share a work, or when they share a surname and th
 - It replaces only a file that is an export. Any other file of that name is not touched.
 - On failure it exits with code 3 and leaves the old file as it was.
 
+## Read one page
+
+`tomeseek read <address>` opens one page and prints its list of chapters. The code is in `core/page.blood`, `core/address.blood`, `core/robots.blood` and `net/`.
+
+### Which addresses
+
+- Only https, with its usual port. An `http` address is read as `https`, thus nothing goes out in plain text.
+- The host must be a public name. Numbers in place of a name, `localhost`, names with no dot, `.local`, `.internal` and `.home.arpa` are refused.
+- No user name, no space, no control sign, no letter outside ASCII, and no `.` or `..` as a part of the path.
+- The tool resolves the name and examines each number. One local, private, link-local or reserved number refuses the host. `curl` gets only the numbers that were examined.
+- A redirect is a new address. It passes all these rules again. There are 5 redirects at most.
+
+### A good guest
+
+- The program name is `tomeseek/<version>`. No person and no address of a person goes out.
+- `robots.txt` is read before the first page of a host and kept for one day. The longest rule that fits wins, with `*` and `$`. A 404 means no rule. A server error means the host stays closed.
+- One request at a time for each host. The gap is the largest of one second, the `Crawl-delay` and 10 seconds for Open Library. A `Crawl-delay` of more than 60 seconds refuses the host.
+- 20 requests at most for each command.
+- 401 or 403 closes the host for one day. 429 or 503 closes it for the time that the answer asks, or one hour.
+- A page stays saved for 30 days and a 404 for 7 days. After that the tool asks if the page changed. `--offline` opens nothing.
+- A page of more than 5 MB is not read.
+
+### Which list
+
+- Markdown: each line. A notebook: the lines of its text cells. Code blocks do not count. HTML is not read in this version.
+- A numbered line is "Chapter 3: Name" (also "Ch 3", "Ch. 3"), or "3. Name", as plain text, in a list, a heading or the first cell of a table row.
+- A list starts at 1 and goes up, with steps of 3 at most. It has 5 lines or more. In a plain numbered list, a new heading ends the list.
+- "Chapter" lines count before plain numbered lists, then the longer list, then the first one. Lists are never mixed.
+- The list must pass the list rule of the catalogue.
+- A name is a cut of its line. The tool examines that before it prints.
+- **Limit:** any ordered list of five or more lines can pass, for example the steps of an install guide. The answer says how the list was read. Check it.
+
+### Signs of the book
+
+With `--title`, `--by` and `--isbn` the answer says on which line the page has each one. They do not hide or change the list. When fewer than two are on the page, a note says so.
+
 ## Load safety
 
 The load turns a pack file into `catalogue.db` in the data folder. It is built so that an old catalogue stays usable until the new one is ready.

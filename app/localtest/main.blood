@@ -1,0 +1,17 @@
+namespace tomeseek.localtest
+
+/// The test build of `read`, for tools/local_server_test.py. The first word is the port of a
+/// server on 127.0.0.1. The shipped program (`tomeseek.main`) has no way to this.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let home: str = std.sys.Env.var("TOMESEEK_HOME") ?? ""
+        let port: u64 = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 0 } else { 0 }
+        let out = std.bytes.Bytes.new()
+        let code: u8 = if home.len() > 0 && port > 0 && args.len() > 1 && args[1] == "read" {
+            tomeseek.read_command(args.view_of()[2..args.len()], home, port, mut out)
+        } else { 2 }
+        try { std.sys.Stdio.write_out(out.view_of())? } catch { std.sys.IoError { .. } => () }
+        code
+    }
+}
