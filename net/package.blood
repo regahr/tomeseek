@@ -1,0 +1,10 @@
+Package {
+    name: "tome_net"
+    version: "0.2.0"
+    caps: [.Fs, .Clock, .Stdio, .Process, .Net]
+    test_caps: [.Fs, .Clock, .Stdio, .Process, .Net, .Env]
+    deps: [
+        Dep { name: "tome_core", caps: [] }
+        Dep { name: "tome_store", caps: [.Fs, .Clock, .Stdio] }
+    ]
+}

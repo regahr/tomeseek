@@ -1,0 +1,58 @@
+namespace tome_net
+
+fn words() -> Vec<str> {
+    curl_words(Ask { address: "-K/etc/passwd", proto: "https", pin: "a.example:443:93.184.216.34", agent: "tomeseek/9", head_file: "h", body_file: "b" })
+}
+
+test "curl: no curlrc, no proxy, no redirect, a pinned number, the address after --" {
+    let w = words()
+    assert w[0] == "-q"
+    assert !w.contains("-L") && !w.contains("--location") && !w.contains("--insecure") && !w.contains("-k")
+    assert w.contains("--noproxy") && w.contains("--max-filesize") && w.contains("--max-time") && w.contains("=https")
+    assert w.contains("a.example:443:93.184.216.34")
+    assert w[w.len() - 2] == "--"
+    assert w[w.len() - 1] == "-K/etc/passwd"
+}
+
+test "gate: the headers of the last answer, with no control signs" {
+    let r = Reply {}
+    read_head("HTTP/1.1 100 Continue\r\nLocation: /old\r\n\r\nHTTP/2 302\r\ncontent-type: text/plain\r\nLocation: /new\u{1b}\r\nRetry-After: 60\r\n\r\n", mut r)
+    assert r.location == "/new"
+    assert r.kind == "text/plain"
+    assert r.retry_after == "60"
+}
+
+test "gate: times to wait and to keep" {
+    assert host_gap_ms("openlibrary.org") == 10_000
+    assert host_gap_ms("raw.githubusercontent.com") == 1_000
+    assert wait_seconds("120") == 120
+    assert wait_seconds("Wed, 21 Oct 2026 07:28:00 GMT") == 3600
+    let page = tome_store.SavedPage { status: 200, at_ms: 0 }
+    assert still_counts(page, PAGE_KEPT_MS - 1) && !still_counts(page, PAGE_KEPT_MS)
+    let gone = tome_store.SavedPage { status: 404, at_ms: 0 }
+    assert still_counts(gone, MISSING_KEPT_MS - 1) && !still_counts(gone, MISSING_KEPT_MS)
+}
+
+test "gate: the test server passes only with its port" {
+    let plain = Policy { agent: "tomeseek/9" }
+    let local = Policy { agent: "tomeseek/9", test_port: 8000 }
+    let refused = try { let _ = checked(plain, "http://127.0.0.1:8000/x")?; false } catch { tome_core.BadAddress { .. } => true }
+    assert refused
+    assert checked(local, "http://127.0.0.1:8000/x")?.path == "/x"
+    let other = try { let _ = checked(local, "http://127.0.0.1:8001/x")?; false } catch { tome_core.BadAddress { .. } => true }
+    assert other
+}
+
+test "gate: a name that resolves to a local number is refused, also next to a public one" {
+    provide { std.sys.Dns.Memory } {
+        let plain = Policy { agent: "tomeseek/9" }
+        let page = tome_core.address("https://site.example.org/x")?
+        for bad in ["127.0.0.1", "93.184.216.34 10.0.0.1", "::1", "169.254.169.254"] {
+            std.sys.DnsTable.set("site.example.org", bad.split(" "))
+            let refused = try { let _ = pin_of(plain, page)?; false } catch { NotOpened.Why { .. } => true }
+            assert refused
+        }
+        std.sys.DnsTable.set("site.example.org", ["93.184.216.34", "2606:4700::1", "93.184.216.34"])
+        assert pin_of(plain, page)? == "site.example.org:443:93.184.216.34,[2606:4700::1]"
+    }
+}

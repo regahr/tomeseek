@@ -1,0 +1,168 @@
+namespace tome_store
+
+// pages.db holds what was opened and when. It grows, and catalogue.db does not change.
+// Each read and write takes `pages.lock` first, thus two commands never write at once.
+
+pub enum PagesError { Disk, Damaged }
+
+/// What the host row says when a request wants its turn.
+pub struct Turn {
+    /// Time to wait before the request, in milliseconds.
+    pub wait_ms: u64 = 0
+    /// Why the host is closed. Empty when it is open.
+    pub closed: str = ""
+}
+
+pub struct SavedRobots { pub status: u64, pub body: str, pub at_ms: u64 }
+
+pub struct SavedPage {
+    pub status: u64
+    pub kind: str = ""
+    pub body: str = ""
+    pub location: str = ""
+    pub etag: str = ""
+    pub modified: str = ""
+    pub at_ms: u64
+}
+
+// A time further in the future than this is a clock that was set back.
+priv const AHEAD_MOST_MS: u64 = 120_000
+
+priv const PAGES_SCHEMA: str = "CREATE TABLE IF NOT EXISTS host (name TEXT PRIMARY KEY, last_at INTEGER NOT NULL, closed_until INTEGER NOT NULL, closed_why TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS robots (host TEXT PRIMARY KEY, status INTEGER NOT NULL, body TEXT NOT NULL, at_ms INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS page (address TEXT PRIMARY KEY, status INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, location TEXT NOT NULL, etag TEXT NOT NULL, modified TEXT NOT NULL, at_ms INTEGER NOT NULL);"
+
+priv fn pages_error(e: bsqlite.Error) -> PagesError {
+    if e is .Full { .Disk } else if e is .Io { .Disk } else { .Damaged }
+}
+
+/// A lock file in the data folder. The system frees the lock when the file is closed, also
+/// when the program is killed.
+priv fn locked(home: str, name: str) -> std.os.Fd needs { std.sys.Fs } fails { PagesError } {
+    try { std.sys.Fs.make_dir_all(home)? } catch { std.sys.IoError { .. } => fail .Disk }
+    let fd: std.os.Fd = try { std.sys.Fs.open("$home/$name", std.sys.OpenHow.ReadWriteCreateNoFollow)? } catch {
+        std.sys.IoError { .. } => fail .Disk,
+    }
+    errdefer std.sys.Fs.close_quiet(move fd)
+    try { std.sys.Fs.lock(fd, std.os.FlockMode.Exclusive)? } catch { std.sys.IoError { .. } => fail .Disk }
+    fd
+}
+
+/// The lock that lets one command at a time talk to a host. `host` holds only the signs of a
+/// host name and a port.
+pub fn host_lock(home: str, host: str) -> std.os.Fd needs { std.sys.Fs } fails { PagesError } {
+    locked(home, "host.${host.replace(":", "_").replace("/", "_")}.lock")?
+}
+
+priv fn run_sql(mut db: bsqlite.Database, sql: str, params: [bsqlite.OwnedVal]) needs { std.sys.Fs } fails { PagesError } {
+    let _ = try { db.exec_params(sql, params)? } catch { e => fail pages_error(e) }
+}
+
+priv fn read_sql(mut db: bsqlite.Database, sql: str, params: [bsqlite.OwnedVal]) -> bsqlite.RowSet needs { std.sys.Fs } fails { PagesError } {
+    try { db.query_params(sql, params)? } catch { e => fail pages_error(e) }
+}
+
+priv fn open_pages(home: str) -> bsqlite.Database needs { std.sys.Fs } fails { PagesError } {
+    let db: bsqlite.Database = try { bsqlite.Database.open_rw("$home/pages.db")? } catch { e => fail pages_error(e) }
+    errdefer bsqlite.Database.close(move db)
+    let _ = try { db.exec(PAGES_SCHEMA)? } catch { e => fail pages_error(e) }
+    db
+}
+
+priv fn step_sql(mut db: bsqlite.Database, sql: str) needs { std.sys.Fs } fails { PagesError } {
+    let _ = try { db.exec(sql)? } catch { e => fail pages_error(e) }
+}
+
+priv fn val(s: str) -> bsqlite.OwnedVal { bsqlite.OwnedVal.text(s) }
+priv fn num(n: u64) -> bsqlite.OwnedVal { bsqlite.OwnedVal.Int(n.to_i64()) }
+
+/// Reserves the time of the next request to `host`, in one transaction that takes the write lock
+/// at its start. The time is `gap_ms` or more after the last one.
+pub fn reserve(home: str, host: str, gap_ms: u64, now_ms: u64) -> Turn needs { std.sys.Fs } fails { PagesError } {
+    let lock = locked(home, "pages.lock")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let db = open_pages(home)?
+    defer bsqlite.Database.close(move db)
+    step_sql(mut db, "BEGIN IMMEDIATE")?
+    let rows = read_sql(mut db, "SELECT last_at, closed_until, closed_why FROM host WHERE name = ?1", [val(host)])?
+    let last: u64 = 0
+    let until: u64 = 0
+    let why = ""
+    if rows.len() > 0 {
+        last = cell_number(rows, 0, 0)
+        until = cell_number(rows, 0, 1)
+        why = cell_text(rows, 0, 2)
+    }
+    if until > now_ms {
+        step_sql(mut db, "COMMIT")?
+        return Turn { closed: why }
+    }
+    let start = now_ms
+    if last > now_ms + AHEAD_MOST_MS { start = now_ms + gap_ms }
+    else if last > 0 && last + gap_ms > now_ms { start = last + gap_ms }
+    run_sql(mut db, "INSERT OR REPLACE INTO host VALUES (?1, ?2, 0, '')", [val(host), num(start)])?
+    step_sql(mut db, "COMMIT")?
+    Turn { wait_ms: start - now_ms }
+}
+
+/// The request ended at `now_ms`. The next gap counts from here.
+pub fn release(home: str, host: str, now_ms: u64) needs { std.sys.Fs } fails { PagesError } {
+    let lock = locked(home, "pages.lock")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let db = open_pages(home)?
+    defer bsqlite.Database.close(move db)
+    run_sql(mut db, "UPDATE host SET last_at = ?2 WHERE name = ?1", [val(host), num(now_ms)])?
+}
+
+/// No request goes to `host` before `until_ms`.
+pub fn close_host(home: str, host: str, until_ms: u64, why: str) needs { std.sys.Fs } fails { PagesError } {
+    let lock = locked(home, "pages.lock")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let db = open_pages(home)?
+    defer bsqlite.Database.close(move db)
+    step_sql(mut db, "BEGIN IMMEDIATE")?
+    let rows = read_sql(mut db, "SELECT last_at FROM host WHERE name = ?1", [val(host)])?
+    let last: u64 = if rows.len() > 0 { cell_number(rows, 0, 0) } else { 0 }
+    run_sql(mut db, "INSERT OR REPLACE INTO host VALUES (?1, ?2, ?3, ?4)", [val(host), num(last), num(until_ms), val(why)])?
+    step_sql(mut db, "COMMIT")?
+}
+
+pub fn saved_robots(home: str, host: str) -> Option<SavedRobots> needs { std.sys.Fs } fails { PagesError } {
+    let lock = locked(home, "pages.lock")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let db = open_pages(home)?
+    defer bsqlite.Database.close(move db)
+    let rows = read_sql(mut db, "SELECT status, body, at_ms FROM robots WHERE host = ?1", [val(host)])?
+    if rows.len() == 0 { return .None }
+    .Some(SavedRobots { status: cell_number(rows, 0, 0), body: cell_text(rows, 0, 1), at_ms: cell_number(rows, 0, 2) })
+}
+
+pub fn save_robots(home: str, host: str, r: SavedRobots) needs { std.sys.Fs } fails { PagesError } {
+    let lock = locked(home, "pages.lock")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let db = open_pages(home)?
+    defer bsqlite.Database.close(move db)
+    run_sql(mut db, "INSERT OR REPLACE INTO robots VALUES (?1, ?2, ?3, ?4)", [val(host), num(r.status), val(r.body), num(r.at_ms)])?
+}
+
+pub fn saved_page(home: str, address: str) -> Option<SavedPage> needs { std.sys.Fs } fails { PagesError } {
+    let lock = locked(home, "pages.lock")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let db = open_pages(home)?
+    defer bsqlite.Database.close(move db)
+    let rows = read_sql(mut db, "SELECT status, kind, body, location, etag, modified, at_ms FROM page WHERE address = ?1", [val(address)])?
+    if rows.len() == 0 { return .None }
+    .Some(SavedPage {
+        status: cell_number(rows, 0, 0), kind: cell_text(rows, 0, 1), body: cell_text(rows, 0, 2), location: cell_text(rows, 0, 3),
+        etag: cell_text(rows, 0, 4), modified: cell_text(rows, 0, 5), at_ms: cell_number(rows, 0, 6),
+    })
+}
+
+pub fn save_page(home: str, address: str, p: SavedPage) needs { std.sys.Fs } fails { PagesError } {
+    let lock = locked(home, "pages.lock")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let db = open_pages(home)?
+    defer bsqlite.Database.close(move db)
+    run_sql(mut db, "INSERT OR REPLACE INTO page VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        [val(address), num(p.status), val(p.kind), val(p.body), val(p.location), val(p.etag), val(p.modified), num(p.at_ms)])?
+}

@@ -1,0 +1,233 @@
+namespace tome_net
+
+// The gate. Each request passes it: the address rule, robots.txt, the turn at the host, the
+// limit of requests, and the refusals that a host gave before.
+
+/// How this run may use the network.
+pub struct Policy {
+    /// The name that each host sees.
+    pub agent: str
+    /// Show only what is saved. No name is resolved and no page is opened.
+    pub offline: bool = false
+    /// Only the test build sets this: the port of a server on 127.0.0.1. 0 permits no such server.
+    pub test_port: u64 = 0
+}
+
+/// A page that the gate gave.
+pub struct Opened {
+    /// The address after the redirects.
+    pub address: str
+    pub path: str
+    /// The content type that the host gave.
+    pub kind: str
+    pub body: str
+    /// When the host gave these bytes, in milliseconds after 1970.
+    pub at_ms: u64
+}
+
+/// The page was not opened, and why.
+pub enum NotOpened { Why { text: str } }
+
+priv const REQUESTS_MOST: u64 = 20
+priv const REDIRECTS_MOST: u64 = 5
+priv const DAY_MS: u64 = 86_400_000
+priv const PAGE_KEPT_MS: u64 = 2_592_000_000
+priv const MISSING_KEPT_MS: u64 = 604_800_000
+priv const ROBOTS_KEPT_MS: u64 = 86_400_000
+priv const DELAY_MOST_S: u64 = 60
+priv const ROBOTS_BYTES: u64 = 512_000
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    (t.ns / 1_000_000).to_u64()
+}
+
+priv fn no(text: str) -> NotOpened { .Why { text: text.clone() } }
+
+priv fn is_redirect(status: u64) -> bool { status == 301 || status == 302 || status == 303 || status == 307 || status == 308 }
+
+/// The least time between two requests to a host, before robots.txt. Open Library asks other
+/// robots for 10 seconds, thus the tool keeps that too.
+priv fn host_gap_ms(host: str) -> u64 {
+    if host == "openlibrary.org" || host.ends_with(".openlibrary.org") { 10_000 } else { 1_000 }
+}
+
+/// How long a saved answer counts.
+priv fn still_counts(p: tome_store.SavedPage, now: u64) -> bool {
+    let kept: u64 = if p.status == 404 || p.status == 410 { MISSING_KEPT_MS } else { PAGE_KEPT_MS }
+    now < p.at_ms + kept
+}
+
+priv fn local_root(policy: Policy) -> str { "http://127.0.0.1:${policy.test_port}" }
+
+/// The address rule. The test server is the one exception, and only with `test_port`.
+priv fn checked(policy: Policy, text: str) -> tome_core.Address fails { tome_core.BadAddress } {
+    if policy.test_port > 0 {
+        let root = local_root(policy)
+        if text.starts_with("$root/") { return tome_core.Address { scheme: "http", host: "127.0.0.1", port: policy.test_port, path: text[root.len()..text.len()].clone() } }
+    }
+    tome_core.address(text)?
+}
+
+/// Resolves the name and examines each number. One local number refuses the host. curl then gets
+/// these numbers, thus a second answer of the name server cannot send it elsewhere.
+priv fn pin_of(policy: Policy, a: tome_core.Address) -> str needs { std.sys.Dns } fails { NotOpened } {
+    if policy.test_port > 0 && a.scheme == "http" && a.host == "127.0.0.1" && a.port == policy.test_port { return "" }
+    let found: Vec<str> = try { std.sys.Dns.resolve(a.host)? } catch { _ => fail no("the name ${a.host} does not resolve") }
+    if found.len() == 0 { fail no("the name ${a.host} does not resolve") }
+    let seen = Set.new<str>()
+    let list = ""
+    for ip in found {
+        if !tome_core.public_ip(ip) { fail no("the name ${a.host} resolves to a local or private number, and the tool does not open it") }
+        if !seen.insert(ip.clone()) { continue }
+        if list.len() > 0 { list.push(",") }
+        if ip.contains(":") { list.push("[$ip]") } else { list.push(ip) }
+    }
+    "${a.host}:${a.port}:$list"
+}
+
+/// The name of a host in pages.db: the name, and the port only when it is not the usual one.
+priv fn host_name(a: tome_core.Address) -> str {
+    if a.port == 443 { a.host.clone() } else { "${a.host}:${a.port}" }
+}
+
+/// Retry-After as seconds. A date or no value gives one hour.
+priv fn wait_seconds(value: str) -> u64 {
+    let n = std.num.parse_u64(value) ?? 3600
+    std.num.min(n, 31_536_000)
+}
+
+/// One request to a host whose lock the caller holds: the turn, the wait, curl, and the answer
+/// of a host that refuses.
+priv fn exchange(home: str, policy: Policy, a: tome_core.Address, pin: str, gap_ms: u64, etag: str, modified: str, mut left: u64) -> Reply needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { NotOpened, tome_store.PagesError } {
+    let host = host_name(a)
+    if left == 0 { fail no("the command reached its limit of $REQUESTS_MOST requests") }
+    left -= 1
+    let turn = tome_store.reserve(home, host, gap_ms, now_ms())?
+    if turn.closed.len() > 0 { fail no("$host is closed for now: ${turn.closed}") }
+    if turn.wait_ms > 0 { std.sys.Clock.sleep(std.time.millis(turn.wait_ms.to_i64())) }
+    let pid = std.sys.Process.pid()
+    let ask = Ask {
+        address: tome_core.address_text(a), proto: a.scheme.clone(), pin: pin.clone(), agent: policy.agent.clone(),
+        etag: etag.clone(), modified: modified.clone(), head_file: "$home/answer.$pid.head", body_file: "$home/answer.$pid.body",
+    }
+    let got: Result<Reply, NotOpened> = try curl(ask)
+    tome_store.release(home, host, now_ms())?
+    let r: Reply = match move got {
+        .Ok(r) => r,
+        .Err(e) => fail e,
+    }
+    let now = now_ms()
+    if r.status == 401 || r.status == 403 {
+        tome_store.close_host(home, host, now + DAY_MS, "it answered ${r.status}, a refusal")?
+        fail no("$host answered ${r.status} (refused). The tool leaves this host for one day")
+    }
+    if r.status == 429 || r.status == 503 {
+        let seconds = wait_seconds(r.retry_after)
+        tome_store.close_host(home, host, now + seconds * 1000, "it answered ${r.status} and asked to wait $seconds seconds")?
+        fail no("$host answered ${r.status}. The tool waits $seconds seconds before it asks this host again")
+    }
+    r
+}
+
+/// The rules of the saved answer to robots.txt.
+priv fn rules_of(saved: tome_store.SavedRobots) -> tome_core.Robots {
+    if saved.status == 200 { tome_core.robots(saved.body, "tomeseek") } else { tome_core.Robots {} }
+}
+
+/// The robots.txt of the host: from pages.db for one day, else from the host.
+priv fn robots_of(home: str, policy: Policy, a: tome_core.Address, mut left: u64) -> tome_core.Robots needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } fails { NotOpened, tome_store.PagesError } {
+    let host = host_name(a)
+    let at = tome_core.Address { scheme: a.scheme.clone(), host: a.host.clone(), port: a.port, path: "/robots.txt" }
+    for _ in 0..REDIRECTS_MOST + 1 {
+        let now = now_ms()
+        if tome_store.saved_robots(home, host)? is .Some(s) { if now < s.at_ms + ROBOTS_KEPT_MS { return rules_of(s) } }
+        let at_host = host_name(at)
+        let pin = pin_of(policy, at)?
+        let lock = tome_store.host_lock(home, at_host)?
+        defer std.sys.Fs.close_quiet(move lock)
+        // A command that held the lock before us can have read it.
+        if tome_store.saved_robots(home, host)? is .Some(s) { if now_ms() < s.at_ms + ROBOTS_KEPT_MS { return rules_of(s) } }
+        let r = exchange(home, policy, at, pin, host_gap_ms(at.host), "", "", mut left)?
+        if is_redirect(r.status) {
+            at = try { checked(policy, tome_core.full_location(at, r.location))? } catch {
+                tome_core.BadAddress { why } => fail no("robots.txt of $host leads to an address that is not permitted: $why"),
+            }
+            continue
+        }
+        if r.status >= 500 || r.status < 200 { fail no("robots.txt of $host gave ${r.status}, thus the host stays closed") }
+        let body: str = if r.status != 200 { "" } else if r.body.len() <= ROBOTS_BYTES { r.body.clone() } else { r.body[0..r.body.floor_char_boundary(ROBOTS_BYTES)].clone() }
+        let saved = tome_store.SavedRobots { status: r.status, body, at_ms: now_ms() }
+        let rules = rules_of(saved)
+        tome_store.save_robots(home, host, saved)?
+        return rules
+    }
+    fail no("robots.txt of $host redirects too many times")
+}
+
+/// The answer for one address, with no redirect followed: from pages.db when it still counts,
+/// else from the host.
+priv fn one_page(home: str, policy: Policy, a: tome_core.Address, mut left: u64) -> tome_store.SavedPage needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } fails { NotOpened, tome_store.PagesError } {
+    let text = tome_core.address_text(a)
+    let old = tome_store.saved_page(home, text)?
+    if old is .Some(p) { if policy.offline || still_counts(p, now_ms()) { return copy_page(p) } }
+    if policy.offline { fail no("the page is not saved, and --offline opens nothing") }
+
+    let rules = robots_of(home, policy, a, mut left)?
+    if !tome_core.robots_allows(rules, a.path) { fail no("the robots.txt of ${a.host} does not permit this page") }
+    if rules.delay_s > DELAY_MOST_S { fail no("the robots.txt of ${a.host} asks for ${rules.delay_s} seconds between requests. The tool does not wait that long, and does not go faster") }
+    let gap = std.num.max(host_gap_ms(a.host), rules.delay_s * 1000)
+    let pin = pin_of(policy, a)?
+    let lock = tome_store.host_lock(home, host_name(a))?
+    defer std.sys.Fs.close_quiet(move lock)
+
+    let etag = ""
+    let modified = ""
+    let saved = tome_store.saved_page(home, text)?
+    if saved is .Some(p) {
+        if still_counts(p, now_ms()) { return copy_page(p) }
+        if p.status == 200 { etag = p.etag.clone(); modified = p.modified.clone() }
+    }
+    let r = exchange(home, policy, a, pin, gap, etag, modified, mut left)?
+    if r.status == 304 {
+        if saved is .Some(p) {
+            let kept = copy_page(p)
+            kept.at_ms = now_ms()
+            tome_store.save_page(home, text, copy_page(kept))?
+            return kept
+        }
+    }
+    let keep = r.status == 200 || r.status == 404 || r.status == 410 || is_redirect(r.status)
+    if !keep { fail no("the host answered ${r.status}") }
+    let page = tome_store.SavedPage {
+        status: r.status, kind: r.kind.clone(), body: if r.status == 200 { r.body.clone() } else { "" }, location: r.location.clone(),
+        etag: r.etag.clone(), modified: r.modified.clone(), at_ms: now_ms(),
+    }
+    tome_store.save_page(home, text, copy_page(page))?
+    page
+}
+
+priv fn copy_page(p: tome_store.SavedPage) -> tome_store.SavedPage {
+    tome_store.SavedPage {
+        status: p.status, kind: p.kind.clone(), body: p.body.clone(), location: p.location.clone(), etag: p.etag.clone(),
+        modified: p.modified.clone(), at_ms: p.at_ms,
+    }
+}
+
+/// Opens one page through the gate. A redirect is a new address, and it passes the full gate
+/// again. A typed address that the rule refuses fails `BadAddress`.
+pub fn open_page(home: str, policy: Policy, typed: str) -> Opened needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } fails { NotOpened, tome_core.BadAddress, tome_store.PagesError } {
+    let at = checked(policy, typed)?
+    let left = REQUESTS_MOST
+    for _ in 0..REDIRECTS_MOST + 1 {
+        let p = one_page(home, policy, at, mut left)?
+        if p.status == 404 || p.status == 410 { fail no("the host has no page at this address (${p.status})") }
+        if p.status == 200 {
+            return Opened { address: tome_core.address_text(at), path: at.path.clone(), kind: p.kind.clone(), body: p.body.clone(), at_ms: p.at_ms }
+        }
+        at = try { checked(policy, tome_core.full_location(at, p.location))? } catch {
+            tome_core.BadAddress { why } => fail no("the page sends us to an address that the tool does not open: $why"),
+        }
+    }
+    fail no("the page redirects more than $REDIRECTS_MOST times")
+}

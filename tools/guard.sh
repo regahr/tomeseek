@@ -34,8 +34,13 @@ else
     echo "guard: no private word list at $words (only the general patterns were used)"
 fi
 
-# M1 opens no connection: no package may list .Net.
-grep -n '\.Net' -- */package.blood && report "a package.blood lists .Net"
+# Only `net` opens a connection, and `app` carries it to the command. No other package may list .Net.
+for f in */package.blood; do
+    case "$f" in
+        net/package.blood | app/package.blood) ;;
+        *) grep -Hn '\.Net' -- "$f" && report "$f lists .Net" ;;
+    esac
+done
 
 [ "$bad" -eq 0 ] && echo "guard: ok"
 exit "$bad"

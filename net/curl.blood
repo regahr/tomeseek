@@ -1,0 +1,111 @@
+namespace tome_net
+
+// Each request is one `curl` process. The address is an argument after `--`, never a part of a
+// shell command. Redirects are not followed by curl: each new address comes back to the gate.
+
+priv const CURL: str = "/usr/bin/curl"
+/// The largest page that the tool reads.
+pub const PAGE_BYTES: u64 = 5_242_880
+
+/// What to ask for.
+priv struct Ask {
+    address: str
+    /// "https", or "http" for the test server.
+    proto: str
+    /// `host:port:number,number`, thus curl connects only to numbers that the gate has seen.
+    pin: str = ""
+    agent: str
+    etag: str = ""
+    modified: str = ""
+    head_file: str
+    body_file: str
+}
+
+priv struct Reply {
+    status: u64 = 0
+    kind: str = ""
+    location: str = ""
+    etag: str = ""
+    modified: str = ""
+    retry_after: str = ""
+    body: str = ""
+}
+
+/// The words of the command. `-q` is first, thus no `.curlrc` of the user counts.
+priv fn curl_words(a: Ask) -> Vec<str> {
+    let w: Vec<str> = ["-q", "--silent", "--globoff", "--path-as-is", "--proto", "=${a.proto}", "--noproxy", "*",
+        "--connect-timeout", "10", "--max-time", "20", "--max-filesize", "$PAGE_BYTES", "--user-agent", a.agent.clone(),
+        "--dump-header", a.head_file.clone(), "--output", a.body_file.clone(), "--write-out", "%{http_code}"]
+    if a.pin.len() > 0 { w.push("--resolve"); w.push(a.pin.clone()) }
+    if a.etag.len() > 0 { w.push("--header"); w.push("If-None-Match: ${a.etag}") }
+    if a.modified.len() > 0 { w.push("--header"); w.push("If-Modified-Since: ${a.modified}") }
+    w.push("--")
+    w.push(a.address.clone())
+    w
+}
+
+/// Plain words for the exit code of curl. Its own text is not printed.
+priv fn curl_trouble(code: u64) -> str {
+    if code == 6 { "the name of the host does not resolve" }
+    else if code == 7 { "the host does not answer" }
+    else if code == 28 { "the host did not answer in time" }
+    else if code == 63 { "the page is larger than 5 MB" }
+    else if code == 35 || code == 51 || code == 58 || code == 60 { "the certificate of the host is not good, or the secure connection failed" }
+    else { "curl failed with code $code" }
+}
+
+/// The headers of the last answer. `.name` in small letters, the value with no control signs.
+priv fn read_head(text: str, mut r: Reply) {
+    for line in text.split("\n") {
+        if line.starts_with("HTTP/") {
+            r.kind = ""; r.location = ""; r.etag = ""; r.modified = ""; r.retry_after = ""
+            continue
+        }
+        let colon: u64 = line.find(":") ?? line.len()
+        if colon >= line.len() { continue }
+        let name = ""
+        for c in line[0..colon].chars() { name.push_char(std.text.lower_char(std.text.Char(c))) }
+        let value = tome_core.clean(line[colon + 1..line.len()])
+        if name == "content-type" { r.kind = value }
+        else if name == "location" { r.location = value }
+        else if name == "etag" { r.etag = value }
+        else if name == "last-modified" { r.modified = value }
+        else if name == "retry-after" { r.retry_after = value }
+    }
+}
+
+priv fn drop_files(a: Ask) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(a.head_file)? } catch { std.sys.IoError { .. } => () }
+    try { std.sys.Fs.remove(a.body_file)? } catch { std.sys.IoError { .. } => () }
+}
+
+/// Runs curl one time.
+priv fn curl(a: Ask) -> Reply needs { std.sys.Fs, std.sys.Process } fails { NotOpened } {
+    drop_files(a)
+    defer drop_files(a)
+    let cmd = std.sys.command(CURL)
+    for w in curl_words(a) { std.sys.arg(mut cmd, w) }
+    // An empty environment: no proxy and no certificate file from the shell of the user.
+    cmd.env = .Some(["LC_ALL=C"])
+    std.sys.timeout(mut cmd, 30_000_000_000)
+    let done: std.sys.Output = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { .. } => fail .Why { text: "the tool cannot start $CURL" },
+    }
+    if done.timed_out { fail .Why { text: "the host did not answer in time" } }
+    let code: u64 = match done.status {
+        .Code { code } => code.to_u64(),
+        _ => 999,
+    }
+    if code != 0 { fail .Why { text: curl_trouble(code) } }
+    let r = Reply { status: std.num.parse_u64(done.stdout.trim()) ?? 0 }
+    let head: str = try { std.sys.Fs.read_text(a.head_file)? } catch {
+        std.sys.IoError { .. } => "",
+        std.Malformed { .. } => "",
+    }
+    read_head(head, mut r)
+    if !(std.sys.Fs.exists(a.body_file) ?? false) { return r }
+    let bytes: Vec<u8> = try { std.sys.Fs.read(a.body_file)? } catch { std.sys.IoError { .. } => fail .Why { text: "the answer cannot be read" } }
+    if bytes.len() > PAGE_BYTES { fail .Why { text: "the page is larger than 5 MB" } }
+    r.body = try { std.text.from_utf8(bytes)? } catch { std.Malformed { .. } => fail .Why { text: "the page is not UTF-8 text" } }
+    r
+}

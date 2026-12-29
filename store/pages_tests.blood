@@ -1,0 +1,51 @@
+namespace tome_store
+
+test "pages: turns at one host stand one gap apart, also from a new open" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        assert reserve(dir, "a.example", 1000, 50_000)?.wait_ms == 0
+        assert reserve(dir, "a.example", 1000, 50_000)?.wait_ms == 1000
+        assert reserve(dir, "a.example", 1000, 50_200)?.wait_ms == 1800
+        assert reserve(dir, "b.example", 1000, 50_200)?.wait_ms == 0
+        release(dir, "a.example", 60_000)?
+        assert reserve(dir, "a.example", 10_000, 61_000)?.wait_ms == 9000
+        done(dir)
+    }
+}
+
+test "pages: a clock that went back does not make a long wait" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        assert reserve(dir, "a.example", 1000, 9_000_000)?.wait_ms == 0
+        assert reserve(dir, "a.example", 1000, 1_000)?.wait_ms == 1000
+        done(dir)
+    }
+}
+
+test "pages: a closed host gives no turn until its time is over" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        close_host(dir, "a.example", 90_000, "it answered 429")?
+        assert reserve(dir, "a.example", 1000, 10_000)?.closed == "it answered 429"
+        assert reserve(dir, "a.example", 1000, 90_001)?.closed == ""
+        done(dir)
+    }
+}
+
+test "pages: a saved page and a saved robots.txt come back as they were" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        assert saved_page(dir, "https://a.example/x")? is .None
+        save_page(dir, "https://a.example/x", SavedPage { status: 200, kind: "text/plain", body: "it's here\n", etag: "\"v1\"", at_ms: 5 })?
+        let .Some(p) = saved_page(dir, "https://a.example/x")? else { assert false; return }
+        assert p.body == "it's here\n" && p.etag == "\"v1\"" && p.status == 200 && p.at_ms == 5
+        save_page(dir, "https://a.example/x", SavedPage { status: 404, at_ms: 9 })?
+        let .Some(q) = saved_page(dir, "https://a.example/x")? else { assert false; return }
+        assert q.status == 404 && q.body == ""
+        save_robots(dir, "a.example", SavedRobots { status: 200, body: "User-agent: *", at_ms: 7 })?
+        let .Some(r) = saved_robots(dir, "a.example")? else { assert false; return }
+        assert r.body == "User-agent: *" && r.at_ms == 7
+        assert saved_robots(dir, "b.example")? is .None
+        done(dir)
+    }
+}
