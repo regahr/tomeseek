@@ -1,0 +1,37 @@
+namespace tome_core
+
+fn may(text: str, path: str) -> bool { robots_allows(robots(text, "tomeseek"), path) }
+
+test "robots: the longest rule that fits wins, allow wins a tie" {
+    let t = "User-agent: *\nDisallow: /a\nAllow: /a/open\nDisallow: /b\nAllow: /b\n"
+    assert !may(t, "/a/closed")
+    assert may(t, "/a/open/x")
+    assert may(t, "/b")
+    assert may(t, "/other")
+}
+
+test "robots: * and $ work, a comment and an empty rule do nothing" {
+    let t = "# c\nUser-agent: * # all\nDisallow: /*/raw/\nDisallow: /*.json$\nDisallow:\n"
+    assert !may(t, "/o/raw/x")
+    assert !may(t, "/x/y.json")
+    assert may(t, "/x/y.json?a=1")
+    assert may(t, "/raw/x")
+    assert may("", "/x")
+}
+
+test "robots: our own group wins over the star group, and other groups do not count" {
+    let t = "User-agent: other\nDisallow: /\n\nUser-agent: *\nDisallow: /a\n\nUser-agent: TomeSeek\nUser-agent: two\nDisallow: /b\nCrawl-delay: 7\n"
+    assert may(t, "/a")
+    assert !may(t, "/b")
+    assert robots(t, "tomeseek").delay_s == 7
+    assert robots("User-agent: *\nCrawl-delay: 1.5\n", "tomeseek").delay_s == 2
+}
+
+test "robots: many stars in a long rule stay quick" {
+    let p = "/"
+    for _ in 0..200 { p.push("*a") }
+    let path = "/"
+    for _ in 0..3000 { path.push("a") }
+    assert may("User-agent: *\nDisallow: ${p}b$\n", "/nothing")
+    assert may("User-agent: *\nDisallow: ${p}b\n", path)
+}

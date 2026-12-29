@@ -1,0 +1,108 @@
+namespace tome_core
+
+pub struct Rule { pub allow: bool, pub pattern: str }
+/// The rules of one robots.txt that count for one program.
+pub struct Robots { pub rules: Vec<Rule> = [], pub delay_s: u64 = 0 }
+
+priv const RULES_MOST: u64 = 5000
+
+priv fn hex_value(b: u8) -> u8 {
+    if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { 16 }
+}
+
+/// "%63" and "c" are the same letter: a code of a letter, a digit or - . _ ~ is read as that sign.
+priv fn plain_codes(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < b.len() {
+        if b[at] == '%' && at + 2 < b.len() && hex_value(b[at + 1]) < 16 && hex_value(b[at + 2]) < 16 {
+            let v = hex_value(b[at + 1]) * 16 + hex_value(b[at + 2])
+            if (v >= 'a' && v <= 'z') || (v >= 'A' && v <= 'Z') || (v >= '0' && v <= '9') || v == '-' || v == '.' || v == '_' || v == '~' {
+                out.push_byte(v)
+                at += 3
+                continue
+            }
+        }
+        out.push_byte(b[at])
+        at += 1
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Reads a robots.txt. The groups that name `agent` count. When none does, the groups of `*` count.
+pub fn robots(text: str, agent: str) -> Robots {
+    let ours = Robots {}
+    let star = Robots {}
+    let named = false
+    let in_ours = false
+    let in_star = false
+    let agents_open = false
+    for line in text.split("\n") {
+        let before = line.split("#")
+        let l: str = before[0].trim().clone()
+        let colon: u64 = l.find(":") ?? l.len()
+        if colon >= l.len() { continue }
+        let word = std.text.join(words(l[0..colon]), " ")
+        let value: str = l[colon + 1..l.len()].trim().clone()
+        if word == "user agent" {
+            if !agents_open { in_ours = false; in_star = false }
+            agents_open = true
+            let who = std.text.join(words(value), " ")
+            if value == "*" { in_star = true }
+            else if who == agent { in_ours = true; named = true }
+            continue
+        }
+        if word != "allow" && word != "disallow" && word != "crawl delay" { continue }
+        agents_open = false
+        if word == "crawl delay" {
+            let pieces = value.split(".")
+            let whole = std.num.parse_u64(pieces[0]) ?? 0
+            let part: u64 = if pieces.len() > 1 && pieces[1].replace("0", "").len() > 0 { 1 } else { 0 }
+            let seconds = std.num.min(whole, 1_000_000) + part
+            if in_ours { ours.delay_s = seconds }
+            if in_star { star.delay_s = seconds }
+            continue
+        }
+        if value.len() == 0 { continue }
+        let allow = word == "allow"
+        if in_ours && ours.rules.len() < RULES_MOST { ours.rules.push(Rule { allow, pattern: plain_codes(value) }) }
+        if in_star && star.rules.len() < RULES_MOST { star.rules.push(Rule { allow, pattern: plain_codes(value) }) }
+    }
+    if named { ours } else { star }
+}
+
+/// `*` stands for any text, `$` at the end for the end of the path. Without `$` the pattern is a
+/// start of the path. One place to go back to is kept, thus the time is path times pattern at most.
+priv fn fits(pattern: [u8], path: [u8]) -> bool {
+    let end = pattern.len()
+    let anchored = end > 0 && pattern[end - 1] == '$'
+    if anchored { end -= 1 }
+    let p: u64 = 0
+    let s: u64 = 0
+    let star: u64 = end
+    let mark: u64 = 0
+    while s < path.len() {
+        if p < end && pattern[p] == '*' { star = p; mark = s; p += 1 }
+        else if p < end && pattern[p] == path[s] { p += 1; s += 1 }
+        else if p == end && !anchored { return true }
+        else if star < end { p = star + 1; mark += 1; s = mark }
+        else { return false }
+    }
+    while p < end && pattern[p] == '*' { p += 1 }
+    p == end
+}
+
+/// The longest rule that fits wins. Allow wins when two rules have the same length. With no
+/// rule that fits, the path is permitted.
+pub fn robots_allows(r: Robots, path: str) -> bool {
+    let p = plain_codes(path)
+    let longest: u64 = 0
+    let allowed = true
+    for rule in r.rules {
+        let n = rule.pattern.len()
+        if n < longest || (n == longest && !rule.allow) { continue }
+        if fits(rule.pattern, p) { longest = n; allowed = rule.allow }
+    }
+    allowed
+}

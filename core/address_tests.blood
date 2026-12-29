@@ -1,0 +1,48 @@
+namespace tome_core
+
+fn bad_address(text: str) -> bool {
+    try { let _ = address(text)?; false } catch { BadAddress { .. } => true }
+}
+
+test "address: a public https page is taken apart" {
+    let a = address("https://raw.githubusercontent.com/o/r/main/README.md?x=1#part")?
+    assert a.host == "raw.githubusercontent.com"
+    assert a.path == "/o/r/main/README.md?x=1"
+    assert a.port == 443
+    assert address_text(a) == "https://raw.githubusercontent.com/o/r/main/README.md?x=1"
+}
+
+test "address: http is read as https, the host is made small" {
+    assert address_text(address("http://WWW.Example.ORG")?) == "https://www.example.org/"
+}
+
+test "address: local, private and numeric hosts and other schemes are refused" {
+    for bad in ["file:///etc/passwd", "ftp://example.org/x", "https://localhost/", "https://a.localhost/x", "https://127.0.0.1/", "https://[::1]/",
+            "https://169.254.169.254/latest", "https://2130706433/", "https://0x7f.0.0.1/", "https://127.1/", "https://router/", "https://printer.local/",
+            "https://db.internal/", "https://user:@example.org/", "https://example.org:8443/", "https://exa mple.org/", "https://example.org/\nHost: x",
+            "https://example.org/a/../b", "https://example.org/%2e%2e/x", "https://example.org\\@evil.org/", "-o/tmp/x", "example.org/x", "https://", "https://exämple.org/",
+            "https://localhost./", "https://example.org./"] {
+        assert bad_address(bad)
+    }
+    assert !bad_address("https://example.org:443/x")
+}
+
+test "address: a location of a redirect goes through the same checks" {
+    let base = address("https://example.org/a/b.md")?
+    assert address_text(resolve_address(base, "c.md")?) == "https://example.org/a/c.md"
+    assert address_text(resolve_address(base, "/d")?) == "https://example.org/d"
+    assert address_text(resolve_address(base, "//other.org/e")?) == "https://other.org/e"
+    assert address_text(resolve_address(base, "https://other.org/f")?) == "https://other.org/f"
+    for bad in ["https://localhost/x", "//127.0.0.1/", "file:///etc/passwd", "http://[::1]/"] {
+        assert try { let _ = resolve_address(base, bad)?; false } catch { BadAddress { .. } => true }
+    }
+}
+
+test "address: only public numbers pass after the name is resolved" {
+    for ok in ["93.184.216.34", "185.199.108.133", "8.8.8.8", "172.32.0.1", "2606:4700::6810:84e5", "2a04:4e42::133"] { assert public_ip(ok) }
+    for bad in ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1",
+            "255.255.255.255", "198.18.0.1", "192.0.2.1", "::1", "::", "fe80::1%en0", "fc00::1", "fd12:3456::1", "::ffff:127.0.0.1", "2001:db8::1",
+            "2002:7f00:1::", "2001::1", "64:ff9b::7f00:1", "ff02::1", "", "nonsense", "1.2.3", "1.2.3.256"] {
+        assert !public_ip(bad)
+    }
+}

@@ -1,0 +1,80 @@
+namespace tome_core
+
+fn md(body: str) -> Contents { let lines = markdown_lines(body); contents(lines.view_of()) }
+
+fn names(c: Contents) -> str {
+    let out = ""
+    for ch in c.chapters { out.push("${ch.n}:${ch.name}@${ch.line};") }
+    out
+}
+
+test "page: a table of chapter lines gives names with their lines" {
+    let c = md("# A made-up book\n\n| Chapter | Code |\n|---|---|\n| [Setup](x) | - |\n| Ch 1: Small Seeds | none |\n| Ch 2: Wet Soil | - [a](b) |\n| Ch 3: Long Roots | - |\n| Ch 4: Green Leaves | - |\n| Ch 5: Ripe Fruit | - |\n| Appendix A: Tools | - |\n")
+    assert c.why == ""
+    assert names(c) == "1:Small Seeds@6;2:Wet Soil@7;3:Long Roots@8;4:Green Leaves@9;5:Ripe Fruit@10;"
+}
+
+test "page: linked bullets win over headings that repeat them" {
+    let body = "* [Chapter 1. Small Seeds](#a)\n* [Chapter 2. Wet Soil](#b)\n* [Chapter 3. Long Roots](#c)\n* [Chapter 4. Green Leaves](#d)\n* [Chapter 5. Ripe Fruit](#e)\n\n## Chapter 1. Small Seeds\ntext of Chapter 2.\n## Chapter 2. Wet Soil\n## Chapter 3. Long Roots\n## Chapter 4. Green Leaves\n## Chapter 5. Ripe Fruit\n"
+    let c = md(body)
+    assert names(c) == "1:Small Seeds@1;2:Wet Soil@2;3:Long Roots@3;4:Green Leaves@4;5:Ripe Fruit@5;"
+}
+
+test "page: a numbered list, not the code block and not the bullets" {
+    let c = md("```\n1. not this\n2. nor this\n3. no\n4. no\n5. no\n```\n## Notebooks\n1. [Small Seeds](a.ipynb)\n2. [Wet Soil](b)\n3. Long Roots\n4. **Green Leaves**\n5. Ripe Fruit, Cores & Pips\n\n## Extra\n* [Other](x)\n")
+    assert names(c) == "1:Small Seeds@9;2:Wet Soil@10;3:Long Roots@11;4:Green Leaves@12;5:Ripe Fruit, Cores & Pips@13;"
+}
+
+test "page: a gap in the numbers is kept and not hidden, a second list is not mixed in" {
+    let c = md("1. Small Seeds\n2. Wet Soil\n3. Long Roots\n5. Ripe Fruit\n6. Sweet Jam\n\n## Again\n1. Cold Winter\n2. Late Frost\n3. Bare Trees\n4. Deep Snow\n5. First Thaw\n")
+    assert c.chapters.len() == 5
+    assert c.chapters[3].n == 5
+    assert c.other_lists == 1
+}
+
+test "page: no list, and why" {
+    let c = md("# A page\n\nNothing here.\n1. one thing\n2. another thing\n")
+    assert c.chapters.len() == 0
+    assert c.why.len() > 0
+    assert md("1. Step\n2. Step\n3. Step\n4. Step\n5. Step\n").why.contains("different names")
+}
+
+test "page: control signs are taken out of a line" {
+    let lines = markdown_lines("a\u{1b}[31mred\r\nb\u{202e}c\n")
+    assert lines.len() == 2
+    assert !lines[0].text.contains("\u{1b}")
+    assert !lines[1].text.contains("\u{202e}")
+}
+
+test "page: a notebook gives the lines of its text cells with the lines of the file" {
+    let body = "{\n \"cells\": [\n  {\n   \"cell_type\": \"code\",\n   \"source\": [\n    \"1. [Code](x)\\n\"\n   ]\n  },\n  {\n   \"source\": [\n    \"## Notebooks\\n\",\n    \"1. [Small \\\"Seeds\\\"](a)\\n\",\n    \"2. Wet Soil \\u00e9\\n\",\n    \"3. Long Roots\"\n   ],\n   \"cell_type\": \"markdown\"\n  }\n ]\n}\n"
+    let lines = notebook_lines(body)?
+    assert lines.len() == 4
+    assert lines[1].n == 12
+    assert lines[1].text == "1. [Small \"Seeds\"](a)"
+    assert lines[2].text == "2. Wet Soil é"
+    assert lines[2].n == 13
+    assert try { let _ = notebook_lines("{\"cells\": [")?; false } catch { BadNotebook {} => true }
+    assert try { let _ = notebook_lines("<html>")?; false } catch { BadNotebook {} => true }
+}
+
+test "page: the signs of the typed book, each with its line" {
+    let lines = markdown_lines("# Growing a Small Garden\n\nby Ann Strider\n- ISBN 978-0-00-000001-9\n")
+    let s = signs(lines.view_of(), "Growing a small garden", "Strider", "9780000000019")
+    assert s.title_line == 1
+    assert s.surname_line == 3
+    assert s.isbn_line == 4
+    assert s.heading == "Growing a Small Garden"
+    let none = signs(lines.view_of(), "Another book", "Lane", "")
+    assert none.title_line == 0
+    assert none.surname_line == 0
+    assert none.isbn_line == 4
+    assert none.isbn == "9780000000019"
+}
+
+test "page: the day of a time" {
+    assert day(0) == "1 January 1970"
+    assert day(1798588800) == "30 December 2026"
+    assert day(951782400) == "29 February 2000"
+    assert iso_day(951782400) == "2000-02-29"
+}
