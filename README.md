@@ -90,8 +90,6 @@ tomeseek keeps its files in `~/.tomeseek`. Set the `TOMESEEK_HOME` variable to u
 
 The most useful thing is a wrong list: look up a book that you own, and [report the list](https://github.com/regahr/tomeseek/issues/new?template=wrong-list.yml) if it is wrong. No code needed. For the rest, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-The code is written with AI agents.
-
 ## Licence
 
 - The code is under the Apache License 2.0. See [LICENSE](LICENSE).
