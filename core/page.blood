@@ -45,6 +45,7 @@ priv fn heading_of(t: str) -> str {
 
 /// One numbered line of a page, before we know if it is part of a list of chapters.
 priv struct Item {
+    heading: bool = false
     worded: bool
     n: u64
     name: str
@@ -129,36 +130,149 @@ priv fn item(line: str) -> Option<Item> {
     name = name[0..br].trim().clone()
     if heading { while name.ends_with("#") { name = name[0..name.len() - 1].trim().clone() } }
     while name.ends_with("**") || name.ends_with("__") { name = name[0..name.len() - 2].trim().clone() }
-    name = trim_name(name)
-    if !has_word(name) { return .None }
-    .Some(Item { worded: found.worded, n: found.n, name })
+    name = trim_name(without_link_marks(name))
+    // The page gave this line a number, thus a short name such as "S3" counts. A line that is
+    // dropped here would leave a hole in the list.
+    if !has_sign(name) { return .None }
+    .Some(Item { heading, worded: found.worded, n: found.n, name })
+}
+
+/// True when the name has a letter or a digit.
+priv fn has_sign(s: str) -> bool {
+    for c in s.chars() { if std.text.is_alphanumeric(std.text.Char(c)) { return true } }
+    false
+}
+
+/// Takes marks such as "[[open dir](ch01)]", "([code](x))" or "- [code](x)" off the end of a
+/// name. A link that is a word of the name itself stays.
+priv fn without_link_marks(name: str) -> str {
+    let out: str = name.trim().clone()
+    for _ in 0..8u64 {
+        if !(out.ends_with(")") || out.ends_with("]")) { break }
+        let cut: u64 = out.len()
+        let b: [u8] = out
+        let at = out.len()
+        while at > 1 {
+            at -= 1
+            if b[at - 1] != ' ' { continue }
+            if !(b[at] == '[' || b[at] == '(') { continue }
+            let tail: str = out[at..out.len()].clone()
+            if !tail.contains("](") { continue }
+            let before: str = out[0..at - 1].trim().clone()
+            let wrapped = tail.starts_with("[[") || tail.starts_with("([")
+            let parted = before.ends_with(" -") || before.ends_with(" |") || before.ends_with(" –") || before.ends_with(" —")
+            if wrapped || (parted && tail.starts_with("[")) { cut = at - 1 }
+            break
+        }
+        if cut == out.len() { break }
+        out = out[0..cut].trim().clone()
+        while out.ends_with(" -") || out.ends_with(" |") { out = out[0..out.len() - 2].trim().clone() }
+    }
+    out
+}
+
+/// A heading of the page: how deep it is, and what it says about the lists under it.
+priv struct Head {
+    level: u64
+    numbered: bool
+    contents: bool
+}
+
+priv fn head_of(level: u64, text: str) -> Head {
+    let says = false
+    for w in words(text) { if w == "contents" || w == "chapters" { says = true } }
+    let digits = number_length(text)
+    let numbered = worded_item(text) is .Some(_) || (digits > 0 && digits < text.len() && (text.byte(digits) == '.' || text.byte(digits) == ')') &&
+        (digits + 1 >= text.len() || text.byte(digits + 1) == ' '))
+    Head { level, numbered, contents: says }
 }
 
 /// A run of numbers that go up: a new "1" starts a new run, and a step of more than 3 ends it.
+/// `end` is the place of its last line, and `head` the heading over its first one.
 priv struct Run {
     worded: bool
     chapters: Vec<Chapter>
+    end: u64 = 0
+    head: u64 = 0
+}
+
+/// A number that is not the next one of its list.
+priv struct Loose { n: u64, at: u64 }
+
+/// The run that is open, and what was seen beside it.
+priv struct Track {
+    worded: bool = false
+    open: Vec<Chapter> = []
+    end: u64 = 0
+    head: u64 = 0
+    /// A heading came after the last line of the open run.
+    crossed: bool = false
+    loose: Vec<Loose> = []
+    /// The heading of each list that starts at 1 and has 2 lines or more.
+    starts: Vec<u64> = []
+    longest: u64 = 0
 }
 
 priv const RUN_LEAST: u64 = 5
 priv const STEP_MOST: u64 = 3
 priv const RUNS_MOST: u64 = 50
+priv const LOOSE_MOST: u64 = 2000
+priv const GOES_ON: u64 = 20
 
-priv fn close_run(mut open: Vec<Chapter>, worded: bool, mut runs: Vec<Run>) {
-    if open.len() >= RUN_LEAST && runs.len() < RUNS_MOST {
-        runs.push(Run { worded, chapters: std.mem.replace(mut open, Vec.new<Chapter>()) })
+priv fn close_run(mut t: Track, mut runs: Vec<Run>) {
+    if t.open.len() >= 2 && t.starts.len() < RUNS_MOST { t.starts.push(t.head) }
+    if t.open.len() >= RUN_LEAST && runs.len() < RUNS_MOST {
+        runs.push(Run { worded: t.worded, chapters: std.mem.replace(mut t.open, Vec.new<Chapter>()), end: t.end, head: t.head })
     } else {
-        open.clear()
+        t.open.clear()
     }
 }
 
-priv fn add(mut open: Vec<Chapter>, mut longest: u64, worded: bool, mut runs: Vec<Run>, it: Item, line: u64) {
-    let last: u64 = if open.len() > 0 { open[open.len() - 1].n } else { 0 }
-    if it.n == 1 { close_run(mut open, worded, mut runs) }
-    else if open.len() == 0 { return }
-    else if it.n <= last || it.n > last + STEP_MOST { close_run(mut open, worded, mut runs); return }
-    open.push(Chapter { n: it.n, label: "${it.n}", name: it.name.clone(), line })
-    longest = std.num.max(longest, open.len())
+/// Takes one numbered line. `at` is its place in the page.
+priv fn add(mut t: Track, mut runs: Vec<Run>, n: u64, name: str, line: u64, at: u64, head: u64) {
+    let last: u64 = if t.open.len() > 0 { t.open[t.open.len() - 1].n } else { 0 }
+    if n == 1 {
+        close_run(mut t, mut runs)
+        t.head = head
+    } else if t.open.len() == 0 || n <= last || n > last + STEP_MOST || (t.crossed && n != last + 1) {
+        close_run(mut t, mut runs)
+        if t.loose.len() < LOOSE_MOST { t.loose.push(Loose { n, at }) }
+        t.crossed = false
+        return
+    } else if n != last + 1 && t.loose.len() < LOOSE_MOST {
+        t.loose.push(Loose { n, at })
+    }
+    t.crossed = false
+    t.end = at
+    t.open.push(Chapter { n, label: "$n", name: name.clone(), line })
+    t.longest = std.num.max(t.longest, t.open.len())
+}
+
+/// True when the numbers of this run go on further down the page, outside the run: then the run
+/// is only a part of a list.
+priv fn goes_on(r: Run, loose: [Loose]) -> bool {
+    let top = r.chapters[r.chapters.len() - 1].n
+    for x in loose { if x.at > r.end && x.n > top && x.n <= top + GOES_ON { return true } }
+    false
+}
+
+/// True for a list that holds sections: it stands under a numbered heading, or beside another
+/// list, each under its own heading of the same depth. A heading that says contents or chapters
+/// is the list itself.
+priv fn holds_sections(head: u64, heads: [Head], starts: [u64]) -> bool {
+    if head == 0 || head > heads.len() { return false }
+    let mine = head - 1
+    if heads[mine].numbered { return true }
+    if heads[mine].contents { return false }
+    // Only a list that starts over can be one of several side by side. A list whose numbers go
+    // on from the part before it is the same list.
+    let restarts = false
+    for x in starts { if x == head { restarts = true } }
+    if !restarts { return false }
+    for other in starts {
+        if other != 0 && other != head && other <= heads.len() && heads[other - 1].level == heads[mine].level { return true }
+    }
+    false
 }
 
 priv fn names_key(c: [Chapter]) -> str {
@@ -167,33 +281,84 @@ priv fn names_key(c: [Chapter]) -> str {
     out
 }
 
+priv fn copy_of(c: [Chapter]) -> Vec<Chapter> {
+    let out: Vec<Chapter> = []
+    for x in c { out.push(Chapter { n: x.n, label: x.label.clone(), name: x.name.clone(), line: x.line }) }
+    out
+}
+
+/// Why the list rule refuses these chapters, or "".
+priv fn refusal_of(c: [Chapter]) -> str {
+    let entries: Vec<Entry> = []
+    for x in c { entries.push(Entry { label: x.label.clone(), title: x.name.clone(), level: 0 }) }
+    let judged = judge(entries.view_of(), 0, "")
+    judged.why.clone()
+}
+
+/// Numbered headings as a list: from 1 with no gap, of one depth, and the list rule passes.
+/// Empty when there is none.
+priv fn heading_list(runs: [Run]) -> u64 {
+    let best: u64 = runs.len()
+    for i in 0..runs.len() {
+        let c = runs[i].chapters.view_of()
+        if c[c.len() - 1].n != c.len() || refusal_of(c).len() > 0 { continue }
+        if best == runs.len() || c.len() > runs[best].chapters.len() { best = i }
+    }
+    best
+}
+
 /// The list of chapters of a page. Lines that say "Chapter N" count before plain numbered lists,
-/// then the longer list, then the first one. A list must pass the list rule of the catalogue.
+/// then the longer list, then the first one. A list that holds sections never counts, and a list
+/// that was cut while its numbers go on gives no answer. A list must pass the list rule of the
+/// catalogue.
 pub fn contents(lines: [PageLine]) -> Contents {
     let runs: Vec<Run> = []
-    let worded: Vec<Chapter> = []
-    let plain: Vec<Chapter> = []
-    let longest: u64 = 0
+    let headed: Vec<Run> = []
+    let worded = Track { worded: true }
+    let plain = Track {}
+    // Numbered headings, one track for each depth.
+    let deep: Vec<Track> = []
+    for _ in 0..7u64 { deep.push(Track {}) }
+    let heads: Vec<Head> = []
     let fenced = false
+    let before = ""
+    let at: u64 = 0
     for l in lines {
+        at += 1
         if starts_fence(l.text) { fenced = !fenced; continue }
         if fenced { continue }
-        if item(l.text) is .Some(it) {
-            if it.worded { add(mut worded, mut longest, true, mut runs, it, l.n) }
-            else { add(mut plain, mut longest, false, mut runs, it, l.n) }
-        } else if l.text.starts_with("#") {
-            // A new heading ends a plain numbered list.
-            close_run(mut plain, false, mut runs)
+        let t: str = l.text.clone()
+        // A line of "=" or "-" makes a heading of the line before it.
+        if before.len() > 0 && t.len() > 2 && (t.replace("=", "").len() == 0 || t.replace("-", "").len() == 0) {
+            heads.push(head_of(if t.starts_with("=") { 1 } else { 2 }, before))
+            plain.crossed = true
+            before = ""
+            continue
+        }
+        before = t.clone()
+        let level: u64 = 0
+        while level < t.len() && level < 6 && t.byte(level) == '#' { level += 1 }
+        let found = item(t)
+        if level > 0 {
+            heads.push(head_of(level, t[level..t.len()].trim()))
+            plain.crossed = true
+            before = ""
+        }
+        if found is .Some(it) {
+            let head = heads.len()
+            if it.worded { add(mut worded, mut runs, it.n, it.name, l.n, at, head) }
+            else if level > 0 { add(mut deep[level], mut headed, it.n, it.name, l.n, at, 0) }
+            else { add(mut plain, mut runs, it.n, it.name, l.n, at, head) }
         }
     }
-    close_run(mut worded, true, mut runs)
-    close_run(mut plain, false, mut runs)
-
-    if runs.len() == 0 {
-        let why: str = if longest == 0 { "the page has no numbered chapter lines" }
-            else { "the longest numbered list has $longest lines, and a list of chapters has $RUN_LEAST or more" }
-        return Contents { why }
+    close_run(mut worded, mut runs)
+    close_run(mut plain, mut runs)
+    let longest = std.num.max(worded.longest, plain.longest)
+    for i in 0..deep.len() {
+        close_run(mut deep[i], mut headed)
+        longest = std.num.max(longest, deep[i].longest)
     }
+
     // The order of choice. There are 50 runs at most.
     let order: Vec<u64> = []
     let used = Set.new<u64>()
@@ -205,30 +370,46 @@ pub fn contents(lines: [PageLine]) -> Contents {
                 (runs[i].worded == runs[best].worded && runs[i].chapters.len() > runs[best].chapters.len()) { best = i }
         }
         let _ = used.insert(best)
-        order.push(best)
+        if runs[best].worded || !holds_sections(runs[best].head, heads.view_of(), plain.starts.view_of()) { order.push(best) }
     }
     let first_why = ""
+    let chosen: u64 = runs.len()
     for i in order {
-        let entries: Vec<Entry> = []
-        for c in runs[i].chapters { entries.push(Entry { label: c.label.clone(), title: c.name.clone(), level: 0 }) }
-        let judged = judge(entries.view_of(), 0, "")
-        if judged.why.len() > 0 {
-            if first_why.len() == 0 { first_why = "the numbered list on the page is not a list of chapters: ${judged.why}" }
+        let why = refusal_of(runs[i].chapters.view_of())
+        if why.len() > 0 {
+            if first_why.len() == 0 { first_why = "the numbered list on the page is not a list of chapters: $why" }
             continue
         }
-        let mine = names_key(runs[i].chapters.view_of())
-        let others: u64 = 0
-        for j in 0..runs.len() {
-            if j != i && names_key(runs[j].chapters.view_of()) != mine { others += 1 }
-        }
-        let chapters: Vec<Chapter> = []
-        for c in runs[i].chapters {
-            chapters.push(Chapter { n: c.n, label: c.label.clone(), name: c.name.clone(), line: c.line })
-        }
-        let read_as: str = if runs[i].worded { "lines that say Chapter and a number" } else { "a numbered list" }
-        return Contents { read_as, chapters, other_lists: others }
+        let loose: [Loose] = if runs[i].worded { worded.loose.view_of() } else { plain.loose.view_of() }
+        if goes_on(runs[i], loose) { return Contents { why: "the numbers of the list go on further down the page, thus it is only a part" } }
+        chosen = i
+        break
     }
-    Contents { why: first_why }
+    let title = heading_list(headed.view_of())
+    if title < headed.len() && (chosen == runs.len() || !runs[chosen].worded) {
+        let head: u64 = if chosen < runs.len() { runs[chosen].head } else { 0 }
+        let listed = head > 0 && heads[head - 1].contents
+        if chosen == runs.len() {
+            return Contents { read_as: "numbered headings", chapters: copy_of(headed[title].chapters.view_of()) }
+        }
+        if !listed && names_key(runs[chosen].chapters.view_of()) != names_key(headed[title].chapters.view_of()) {
+            return Contents { why: "the page has numbered headings and a numbered list that differ" }
+        }
+    }
+    if chosen == runs.len() {
+        let why: str = if first_why.len() > 0 { first_why.clone() }
+            else if longest == 0 { "the page has no numbered chapter lines" }
+            else if longest < RUN_LEAST { "the longest numbered list has $longest lines, and a list of chapters has $RUN_LEAST or more" }
+            else { "the numbered lists of the page hold sections, not chapters" }
+        return Contents { why }
+    }
+    let mine = names_key(runs[chosen].chapters.view_of())
+    let others: u64 = 0
+    for j in 0..runs.len() {
+        if j != chosen && names_key(runs[j].chapters.view_of()) != mine { others += 1 }
+    }
+    let read_as: str = if runs[chosen].worded { "lines that say Chapter and a number" } else { "a numbered list" }
+    Contents { read_as, chapters: copy_of(runs[chosen].chapters.view_of()), other_lists: others }
 }
 
 /// The first line that has `want` as whole words, or 0.

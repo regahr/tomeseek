@@ -45,3 +45,50 @@ test "html: a page calls its list contents in its address or a heading" {
     assert says_contents("<p>x</p>", "https://a.example/contents.html")
     assert !says_contents("<p>See the contents.</p><ul><li><a href=x>Chapters</a></li></ul>", "https://a.example/")
 }
+
+test "html: an unordered list is never numbered by its places" {
+    let body = "<h2>Table of Contents</h2><h3>Beds</h3><ul>\n<li><a href=a.html>Soil for beds</a></li>\n<li><a href=b.html>Water for beds</a></li>\n<li><a href=c.html>Light for beds</a></li>\n<li><a href=d.html>Heat for beds</a></li>\n<li><a href=e.html>Cover for beds</a></li>\n</ul>"
+    assert html_contents(body).chapters.len() == 0
+}
+
+fn sections(word: str) -> str {
+    "<ul>\n<li><a href=${word}1.html>Soil for $word</a></li>\n<li><a href=${word}2.html>Water for $word</a></li>\n<li><a href=${word}3.html>Light for $word</a></li>\n<li><a href=${word}4.html>Heat for $word</a></li>\n<li><a href=${word}5.html>Cover for $word</a></li>\n<li><a href=${word}6.html>Frost for $word</a></li>\n</ul>\n"
+}
+
+test "html: numbered headings are the list, the lists under them are sections" {
+    let body = "<h2>Table of Contents</h2>\n<h3><a href=1.html>1. Warm Beds</a></h3>\n${sections("beds")}<h3><a href=2.html>2. Cold Frames</a></h3>\n${sections("frames")}<h3>3. Old Pots</h3>\n<h3>4. Dry Racks</h3>\n<h3>5. Tall Poles</h3>\n<h3>Appendix: Tools</h3>"
+    let c = html_contents(body)
+    assert c.chapters.len() == 5
+    assert c.chapters[0].name == "Warm Beds" && c.chapters[4].name == "Tall Poles" && c.chapters[4].n == 5
+    assert c.read_as.contains("headings")
+    // Headings with a gap are no list, and the lists under them stay sections.
+    let gap = "<h3>1. Warm Beds</h3>\n${sections("beds")}<h3>2. Cold Frames</h3><h3>4. Dry Racks</h3><h3>5. Tall Poles</h3><h3>6. Low Walls</h3>"
+    assert html_contents(gap).chapters.len() == 0
+}
+
+fn ol(word: str) -> str {
+    sections(word).replace("<ul>", "<ol>").replace("</ul>", "</ol>")
+}
+
+test "html: ordered lists side by side, each under its heading, are sections" {
+    assert html_contents("<h3>Beds</h3>\n${ol("beds")}<h3>Frames</h3>\n${ol("frames")}").chapters.len() == 0
+    assert html_contents("<h2>Contents</h2>\n${ol("beds")}").chapters.len() == 6
+    assert html_contents("<h3>2. Cold Frames</h3>\n${ol("frames")}").chapters.len() == 0
+}
+
+test "html: numbered items under numbered headings or restarting side by side are sections" {
+    let items = "<ul><li>1. Soil for beds</li><li>2. Water for beds</li><li>3. Light for beds</li><li>4. Heat for beds</li><li>5. Cover for beds</li></ul>\n"
+    assert html_contents("<h3>4. Cold Frames</h3>$items").chapters.len() == 0
+    assert html_contents("<h3>Beds</h3>$items<h3>Frames</h3><ul><li>1. Glass</li><li>2. Wood</li><li>3. Hinges</li></ul>").chapters.len() == 0
+}
+
+fn row(n: u64, name: str) -> str { "<li><a href=x$n.html><span class=num>$n</span> $name</a></li>\n" }
+
+test "html: short names that the page numbers, and a run that is cut" {
+    let good = "${row(1, "Warm Beds")}${row(2, "Cold Frames")}${row(3, "Old Pots")}${row(4, "K7")}${row(5, "Q2")}${row(6, "Sun Traps")}${row(7, "Dry Racks")}${row(8, "Tall Poles")}${row(9, "Low Walls")}${row(10, "Wide Paths")}"
+    let c = html_contents("<ul>$good</ul>")
+    assert c.chapters.len() == 10 && c.chapters[4].name == "Q2"
+    let cut = "${row(1, "Warm Beds")}${row(2, "Cold Frames")}${row(3, "Old Pots")}${row(4, "Dry Racks")}${row(5, "Tall Poles")}${row(6, "Low Walls")}${row(12, "Wide Paths")}${row(13, "Deep Wells")}"
+    let d = html_contents("<ul>$cut</ul>")
+    assert d.chapters.len() == 0 && d.why.contains("go on")
+}

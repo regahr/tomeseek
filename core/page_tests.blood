@@ -78,3 +78,39 @@ test "page: the day of a time" {
     assert day(951782400) == "29 February 2000"
     assert iso_day(951782400) == "2000-02-29"
 }
+
+test "page: a short name counts when the page gives it a number" {
+    let c = md("1. Warm Beds\n2. Cold Frames\n3. Old Pots\n4. K7\n5. Q2\n6. Sun Traps\n7. Dry Racks\n8. Tall Poles\n9. Low Walls\n10. Wide Paths\n")
+    assert c.chapters.len() == 10
+    assert c.chapters[3].name == "K7" && c.chapters[4].name == "Q2"
+}
+
+test "page: a list that is cut while its numbers go on is not printed as whole" {
+    let c = md("## Contents\n1. Warm Beds\n2. Cold Frames\n3. Old Pots\n4. Dry Racks\n5. Tall Poles\n6. Low Walls\n11. Wide Paths\n12. Deep Wells\n")
+    assert c.chapters.len() == 0
+    assert c.why.contains("go on")
+    let nested = md("1. Warm Beds\n2. Cold Frames\n3. Old Pots\n4. Dry Racks\n5. Tall Poles\n1. a small thing\n2. another one\n6. Low Walls\n7. Wide Paths\n")
+    assert nested.chapters.len() == 0
+}
+
+test "page: a list goes on under a part heading when the next number follows" {
+    let c = md("## Part one\n1. Warm Beds\n2. Cold Frames\n3. Old Pots\n4. Dry Racks\n5. Tall Poles\n## Part two\n6. Low Walls\n7. Wide Paths\n")
+    assert c.chapters.len() == 7
+}
+
+test "page: lists under numbered headings or side by side are sections" {
+    let body = "## 1. Warm Beds\n1. Soil for beds\n2. Water for beds\n3. Light for beds\n4. Heat for beds\n5. Cover for beds\n6. Frost for beds\n## 2. Cold Frames\n1. Glass\n2. Wood\n3. Hinges\n"
+    assert md(body).chapters.len() == 0
+    let side = "## Beds\n1. Soil for beds\n2. Water for beds\n3. Light for beds\n4. Heat for beds\n5. Cover for beds\n## Frames\n1. Glass\n2. Wood\n3. Hinges\n"
+    assert md(side).chapters.len() == 0
+}
+
+test "page: numbered headings are the list of chapters, not the lists under them" {
+    let body = "## 1. Warm Beds\n1. Soil for beds\n2. Water for beds\n## 2. Cold Frames\n1. Glass\n2. Wood\n## 3. Old Pots\n## 4. Dry Racks\n## 5. Tall Poles\n"
+    assert names(md(body)) == "1:Warm Beds@1;2:Cold Frames@4;3:Old Pots@7;4:Dry Racks@8;5:Tall Poles@9;"
+}
+
+test "page: a link mark after a name is not a part of it" {
+    let c = md("1. Warm Beds [[open dir](ch01)]\n2. Cold Frames ([code](ch02))\n3. Old Pots (in clay)\n4. Dry Racks  [[see](a)] [[run](b)]\n5. Tall Poles\n")
+    assert names(c) == "1:Warm Beds@1;2:Cold Frames@2;3:Old Pots (in clay)@3;4:Dry Racks@4;5:Tall Poles@5;"
+}

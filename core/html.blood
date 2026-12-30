@@ -184,6 +184,8 @@ priv struct Cell {
     n: u64 = 0
     link_n: u64 = 0
     links: u64 = 0
+    /// The heading over its list. 0 when there is none.
+    head: u64 = 0
 }
 
 /// One open `ol`, `ul` or `table`, and the item that collects text in it.
@@ -193,18 +195,81 @@ priv struct Open {
     id: u64 = 0
     item: u64 = 0
     active: bool = false
+    head: u64 = 0
 }
 
-priv fn cells_of(ts: [Token]) -> Vec<Cell> {
-    let cells: Vec<Cell> = []
+/// The lists, cells and headings of a page.
+priv struct Parts {
+    cells: Vec<Cell> = []
+    heads: Vec<Head> = []
+    /// The groups that are `ol`.
+    ordered: Set<u64>
+    /// Numbered headings "N. Name", with their depth.
+    titles: Vec<Title> = []
+}
+
+priv struct Title { level: u64, n: u64, name: str, line: u64, at: u64 }
+
+/// The depth of an `h1` to `h6` tag, or 0.
+priv fn heading_level(tag: str) -> u64 {
+    if tag.len() != 2 || tag.byte(0) != 'h' || tag.byte(1) < '1' || tag.byte(1) > '6' { return 0 }
+    (tag.byte(1) - '0').to_u64()
+}
+
+/// A heading that just ended: its text, and the text of its first link.
+priv fn take_heading(level: u64, text: str, link: str, line: u64, link_line: u64, at: u64, mut p: Parts) {
+    let shown: str = text.replace("¶", "").trim().clone()
+    if shown.len() == 0 || p.heads.len() >= CELLS_MOST { return }
+    p.heads.push(head_of(level, shown))
+    let digits = number_length(shown)
+    if digits == 0 || digits + 2 > shown.len() || !(shown.byte(digits) == '.' || shown.byte(digits) == ')') || shown.byte(digits + 1) != ' ' { return }
+    let name = rest_of(shown, digits + 2)
+    let on = line
+    // The link of the heading is the name, when the number stands before it or inside it.
+    let linked: str = link.replace("¶", "").trim().clone()
+    if linked.len() > 0 {
+        let bare: str = if numbered(linked) is .Some(it) { it.name.clone() } else { linked.clone() }
+        if name.contains(bare) && has_sign(bare) { name = bare; on = link_line }
+    }
+    name = trim_name(name)
+    if !has_sign(name) { return }
+    p.titles.push(Title { level, n: std.num.parse_u64(shown[0..digits]) ?? 0, name, line: on, at })
+}
+
+priv fn parts_of(ts: [Token]) -> Parts {
+    let p = Parts { ordered: Set.new<u64>() }
     let stack: Vec<Open> = []
     let groups: u64 = 0
     let in_link = false
     let link_taken = false
     let skip: u64 = 0
+    // The heading that is open outside the lists.
+    let level: u64 = 0
+    let text = ""
+    let link = ""
+    let line: u64 = 0
+    let link_line: u64 = 0
+    let links: u64 = 0
+    let at: u64 = 0
     for t in ts {
+        at += 1
         let tag: str = t.tag.clone()
         let top = stack.len()
+        let h = heading_level(tag)
+        if h > 0 && !(top > 0 && stack[top - 1].active) {
+            if t.closing { if level > 0 { take_heading(level, text, link, line, link_line, at, mut p) }; level = 0 }
+            else { level = h; text = ""; link = ""; line = t.n; link_line = t.n; links = 0; in_link = false }
+            continue
+        }
+        if level > 0 {
+            if tag == "a" { in_link = !t.closing; if !t.closing { links += 1 } }
+            else if t.text.len() > 0 {
+                if text.len() == 0 { line = t.n }
+                joined_text(mut text, t.text)
+                if in_link && links == 1 { if link.len() == 0 { link_line = t.n }; joined_text(mut link, t.text) }
+            }
+            continue
+        }
         if tag == "ol" || tag == "ul" || tag == "table" {
             if t.closing {
                 if top > 0 { stack.truncate(top - 1) }
@@ -212,39 +277,40 @@ priv fn cells_of(ts: [Token]) -> Vec<Cell> {
                 // A list inside an item ends the own text of that item.
                 if top > 0 { stack[top - 1].active = false }
                 groups += 1
-                stack.push(Open { ordered: tag == "ol", table: tag == "table", id: groups })
+                if tag == "ol" { let _ = p.ordered.insert(groups) }
+                stack.push(Open { ordered: tag == "ol", table: tag == "table", id: groups, head: p.heads.len() })
             }
             in_link = false
         } else if tag == "li" || tag == "td" || tag == "th" {
             if top == 0 { continue }
             if t.closing { stack[top - 1].active = false }
-            else if cells.len() < CELLS_MOST {
-                stack[top - 1].item = cells.len()
+            else if p.cells.len() < CELLS_MOST {
+                stack[top - 1].item = p.cells.len()
                 stack[top - 1].active = true
-                cells.push(Cell { row: tag != "li", group: stack[top - 1].id, n: t.n })
+                p.cells.push(Cell { row: tag != "li", group: stack[top - 1].id, n: t.n, head: stack[top - 1].head })
                 link_taken = false
             }
             in_link = false
-        } else if tag == "sup" || tag == "h2" || tag == "h3" || tag == "h4" {
+        } else if tag == "sup" || h > 0 {
             // A note mark, or the heading of a part inside an item: not a part of the name.
             if t.closing { if skip > 0 { skip -= 1 } } else { skip += 1 }
         } else if tag == "a" {
             in_link = !t.closing
             if top > 0 && stack[top - 1].active && skip == 0 && !t.closing {
                 let i = stack[top - 1].item
-                cells[i].links += 1
-                if !link_taken { cells[i].href = t.href.clone(); link_taken = true } else { in_link = false }
+                p.cells[i].links += 1
+                if !link_taken { p.cells[i].href = t.href.clone(); link_taken = true } else { in_link = false }
             }
         } else if t.text.len() > 0 && top > 0 && stack[top - 1].active && skip == 0 {
             let i = stack[top - 1].item
-            joined_text(mut cells[i].text, t.text)
+            joined_text(mut p.cells[i].text, t.text)
             if in_link {
-                if cells[i].link.len() == 0 { cells[i].link_n = t.n }
-                joined_text(mut cells[i].link, t.text)
+                if p.cells[i].link.len() == 0 { p.cells[i].link_n = t.n }
+                joined_text(mut p.cells[i].link, t.text)
             }
         }
     }
-    cells
+    p
 }
 
 /// "1. Name", "1) Name", "1 Name" and "Chapter 1: Name". `.None` for "1.2 Name" and for no number.
@@ -269,10 +335,10 @@ priv fn chapter_of(c: Cell) -> Option<Chapter> {
     let line = c.n
     if c.link.len() > 0 {
         let linked: str = if numbered(c.link) is .Some(l) { l.name.clone() } else { c.link.clone() }
-        if name.contains(linked) && has_word(linked) { name = linked; line = c.link_n }
+        if name.contains(linked) && has_sign(linked) { name = linked; line = c.link_n }
     }
-    name = trim_name(name)
-    if !has_word(name) { return .None }
+    name = trim_name(without_link_marks(name))
+    if !has_sign(name) { return .None }
     .Some(Chapter { n: it.n, label: "${it.n}", name, line })
 }
 
@@ -288,7 +354,7 @@ priv fn ordered_list(cells: [Cell], ids: [u64]) -> Vec<Chapter> {
         if !relative(cells[i].href) || !seen.insert(cells[i].href.clone()) || numbered(cells[i].text) is .Some(_) { return [] }
         let k = key(name)
         if (out.len() == 0 && (is_matter(k) || k == "introduction")) || an_appendix(name) { continue }
-        if !has_word(name) { return [] }
+        if !has_sign(name) { return [] }
         let n = out.len() + 1
         out.push(Chapter { n, label: "$n", name, line: if cells[i].link.len() > 0 { cells[i].link_n } else { cells[i].n } })
     }
@@ -312,10 +378,13 @@ priv fn table_list(cells: [Cell], ids: [u64]) -> Vec<Chapter> {
     out
 }
 
-/// A list of chapters that stands in the HTML: numbered table cells, numbered list items, or an
-/// ordered list whose numbers only the list itself has. It must pass the list rule.
+/// A list of chapters that stands in the HTML: numbered table cells or list items, an `ol`
+/// whose numbers only the list itself has, or numbered headings. Lists under numbered headings
+/// and lists side by side hold sections. A cut list gives no answer. It must pass the list rule.
 pub fn html_contents(body: str) -> Contents {
-    let cells = cells_of(tokens(body).view_of())
+    let page = parts_of(tokens(body).view_of())
+    let cells = page.cells.view_of()
+    let heads = page.heads.view_of()
     // The cells of each table and each list, in one pass.
     let tables = Map.new<u64, Vec<u64>>()
     let lists = Map.new<u64, Vec<u64>>()
@@ -328,43 +397,63 @@ pub fn html_contents(body: str) -> Contents {
             lists.push_entry(g, i)
         }
     }
-    let runs: Vec<Run> = []
-    let open: Vec<Chapter> = []
-    let longest: u64 = 0
-    for i in 0..cells.len() {
-        if cells[i].row { continue }
-        if chapter_of(cells[i]) is .Some(c) {
-            add(mut open, mut longest, false, mut runs, Item { worded: false, n: c.n, name: c.name.clone() }, c.line)
-        }
+    // Where numbered items and `ol` lists start over, thus lists side by side are seen.
+    let restarts: Vec<u64> = []
+    let ordered_starts: Vec<u64> = []
+    for c in cells {
+        if !c.row && chapter_of(c) is .Some(x) { if x.n == 1 && restarts.len() < RUNS_MOST { restarts.push(c.head) } }
     }
-    close_run(mut open, false, mut runs)
+    for g in order {
+        if !page.ordered.contains(g) { continue }
+        if lists.get_view(g) is .Some(ids) { if ids.len() >= 2 && ordered_starts.len() < RUNS_MOST { ordered_starts.push(cells[ids[0]].head) } }
+    }
+    let runs: Vec<Run> = []
+    let track = Track {}
+    for i in 0..cells.len() {
+        if cells[i].row || holds_sections(cells[i].head, heads, restarts.view_of()) { continue }
+        if chapter_of(cells[i]) is .Some(c) { add(mut track, mut runs, c.n, c.name, c.line, i + 1, cells[i].head) }
+    }
+    close_run(mut track, mut runs)
     tables.for_each(|_, ids| {
-        let c = table_list(cells.view_of(), ids.view_of())
-        if c.len() >= RUN_LEAST && runs.len() < RUNS_MOST { runs.push(Run { worded: false, chapters: c }) }
+        let c = table_list(cells, ids.view_of())
+        if c.len() >= RUN_LEAST && runs.len() < RUNS_MOST && !holds_sections(cells[ids[0]].head, heads, []) { runs.push(Run { worded: false, chapters: c, end: std.u64.MAX }) }
     })
     let read_as = "numbers in the text of an HTML page"
     if runs.len() == 0 {
         for g in order {
+            if !page.ordered.contains(g) { continue }
             if lists.get_view(g) is .Some(ids) {
-                let c = ordered_list(cells.view_of(), ids.view_of())
-                if c.len() >= RUN_LEAST && runs.len() < RUNS_MOST { runs.push(Run { worded: false, chapters: c }) }
+                if holds_sections(cells[ids[0]].head, heads, ordered_starts.view_of()) { continue }
+                let c = ordered_list(cells, ids.view_of())
+                if c.len() >= RUN_LEAST && runs.len() < RUNS_MOST { runs.push(Run { worded: false, chapters: c, end: std.u64.MAX }) }
             }
         }
         read_as = "an ordered list of an HTML page"
     }
+    // Numbered headings, one track for each depth.
+    let headed: Vec<Run> = []
+    for level: u64 in 1..7 {
+        let deep = Track {}
+        for x in page.titles { if x.level == level { add(mut deep, mut headed, x.n, x.name, x.line, x.at, 0) } }
+        close_run(mut deep, mut headed)
+    }
+    let title = heading_list(headed.view_of())
     let best: u64 = runs.len()
     for i in 0..runs.len() { if best == runs.len() || runs[i].chapters.len() > runs[best].chapters.len() { best = i } }
-    if best == runs.len() { return Contents { why: "the page has no numbered list of chapters" } }
-    let entries: Vec<Entry> = []
-    for c in runs[best].chapters { entries.push(Entry { label: c.label.clone(), title: c.name.clone(), level: 0 }) }
-    let judged = judge(entries.view_of(), 0, "")
-    if judged.why.len() > 0 { return Contents { why: "the list on the page is not a list of chapters: ${judged.why}" } }
+    if best == runs.len() {
+        if title < headed.len() { return Contents { read_as: "numbered headings of an HTML page", chapters: copy_of(headed[title].chapters.view_of()) } }
+        return Contents { why: "the page has no numbered list of chapters" }
+    }
+    if goes_on(runs[best], track.loose.view_of()) { return Contents { why: "the numbers of the list go on further down the page, thus it is only a part" } }
+    let why = refusal_of(runs[best].chapters.view_of())
+    if why.len() > 0 { return Contents { why: "the list on the page is not a list of chapters: $why" } }
     let mine = names_key(runs[best].chapters.view_of())
+    if title < headed.len() && names_key(headed[title].chapters.view_of()) != mine {
+        return Contents { why: "the page has numbered headings and a numbered list that differ" }
+    }
     let others: u64 = 0
     for j in 0..runs.len() { if j != best && names_key(runs[j].chapters.view_of()) != mine { others += 1 } }
-    let chapters: Vec<Chapter> = []
-    for c in runs[best].chapters { chapters.push(Chapter { n: c.n, label: c.label.clone(), name: c.name.clone(), line: c.line }) }
-    Contents { read_as, chapters, other_lists: others }
+    Contents { read_as, chapters: copy_of(runs[best].chapters.view_of()), other_lists: others }
 }
 
 /// The address of a contents page that the page links, or "".
