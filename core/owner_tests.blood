@@ -57,9 +57,11 @@ test "owner: the words of somebody else's work" {
 }
 
 test "owner: an official source" {
-    assert says_official(page("This repository contains the source of the book.\n").view_of())
-    assert says_official(page("You will find the code for all examples throughout the book.\n").view_of())
-    assert !says_official(page("My code for the book.\n").view_of())
+    assert says_official(page("This repository contains the source of the book.\n").view_of(), "Deep Gardens")
+    assert says_official(page("You will find the code for all examples throughout the book.\n").view_of(), "Deep Gardens")
+    assert says_official(page("The official code of Deep Gardens.\n").view_of(), "Deep Gardens")
+    assert !says_official(page("My code for the book.\n").view_of(), "Deep Gardens")
+    assert !says_official(page("The official repository of our reading group.\n").view_of(), "Deep Gardens")
 }
 
 test "owner: a list in another script is refused" {

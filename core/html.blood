@@ -387,3 +387,19 @@ pub fn contents_link(body: str) -> str {
     }
     ""
 }
+
+/// True when the address, the title of the page or one of its headings says "contents" or
+/// "chapters".
+pub fn says_contents(body: str, address: str) -> bool {
+    if address.contains("contents") || address.contains("toc") { return true }
+    let inside = false
+    for t in tokens(body) {
+        let tag: str = t.tag.clone()
+        if tag == "title" || tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" {
+            inside = !t.closing
+        } else if inside && t.text.len() > 0 {
+            for w in words(t.text) { if w == "contents" || w == "chapters" { return true } }
+        }
+    }
+    false
+}

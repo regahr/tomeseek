@@ -39,3 +39,9 @@ test "html: the text of the page and the link to a contents page" {
     assert contents_link("<a href=x.html>Table of Contents</a>") == "x.html"
     assert contents_link("<a href=x.html>Buy</a>") == ""
 }
+
+test "html: a page calls its list contents in its address or a heading" {
+    assert says_contents("<h2>Table of Contents</h2>", "https://a.example/")
+    assert says_contents("<p>x</p>", "https://a.example/contents.html")
+    assert !says_contents("<p>See the contents.</p><ul><li><a href=x>Chapters</a></li></ul>", "https://a.example/")
+}

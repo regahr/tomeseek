@@ -215,7 +215,7 @@ def web_search_tests(shipped, run, reset):
     check("web: found through the writer's account", code == 0 and "Small Seeds" in out, out + str([e["path"][:60] for e in LOG]))
 
     # The home page that the project names, and one contents page it links.
-    home_html = f"<h1>{BOOK}</h1><p>by Ann Strider</p><a href=contents.html>Contents</a>"
+    home_html = f"<h1>{BOOK}</h1><p>by Ann Strider</p><a href=contents.html>Contents</a>"  # no list here
     list_html = "<ol>" + "".join(f"<li><a href={i}.html>{n}</a>" for i, n in enumerate(NAMES, 1)) + "</ol>"
     home = loaded(github([project("ann/site", homepage="https://gardens.example.org/")], {"ann": "Ann Strider"},
                          {"ann/site": {"README.md": f"# {BOOK}\n"}},

@@ -150,7 +150,7 @@ priv fn home_page(mut h: Hunt, repo: tome_core.Repo, proof: Proof) needs { std.s
     if !all_stand(list.chapters.view_of(), lines.view_of()) { note(mut h, "${page.address}: a name does not stand on one line"); return }
     if tome_core.foreign_script(list.chapters.view_of(), h.title) { note(mut h, "${page.address}: the list is in another script"); return }
     if tome_core.names_only_point(list.chapters.view_of()) { note(mut h, "${page.address}: its lines point to chapters and do not name them"); return }
-    if !tome_core.says_contents(lines.view_of(), page.address) { note(mut h, "${page.address}: the page does not call its list contents or chapters"); return }
+    if !tome_core.says_contents(page.body, page.address) { note(mut h, "${page.address}: the page does not call its list contents or chapters"); return }
     h.places.push(Place {
         address: page.address.clone(), chapters: copy_chapters(list.chapters.view_of()), read_as: list.read_as.clone(), edition: proof.edition,
         at_ms: page.at_ms, title_sign: "the start page of the writer's site (line $title_at)", surname_sign: "the same page (line $surname_at)",
@@ -238,7 +238,7 @@ priv fn examine(mut h: Hunt, repo: tome_core.Repo) needs { std.sys.Fs, std.sys.C
         if surname_sign.len() == 0 { surname_sign = "the public name of the account" }
     } else {
         if tome_core.name_says_other_work(repo.full_name, repo.description) { note(mut h, "${repo.full_name}: it says that it is work about the book"); return }
-        if !tome_core.says_official(lines.view_of()) { note(mut h, "${repo.full_name}: an organisation that does not say that it is the official source"); return }
+        if !tome_core.says_official(lines.view_of(), h.title) { note(mut h, "${repo.full_name}: an organisation that does not say that it is the official source"); return }
         let named = tome_core.writer_line(lines.view_of(), h.who.view_of())
         if named > 0 { writer_proof = "The organisation says that it is the official source and names the writer (README line $named)." }
     }

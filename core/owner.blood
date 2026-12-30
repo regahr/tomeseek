@@ -214,9 +214,11 @@ pub fn name_says_other_work(name: str, description: str) -> bool {
     says_other_work("$name $description")
 }
 
-/// The page says that it is the source or the official code of a book.
-pub fn says_official(lines: [PageLine]) -> bool {
+/// The page says that it is the source or the official code of a book: in one line with "book"
+/// or the title.
+pub fn says_official(lines: [PageLine], title: str) -> bool {
     for l in lines {
+        if !words(l.text).contains("book") && !names_title(l.text, title) { continue }
         let flat = " ${std.text.join(words(l.text), " ")} "
         for p in [" official code ", " official repository ", " official source ", " source of ", " source code of ", " source code for ",
                 " sources for the ", " source files for ", " code for all examples ", " code for all the examples "] {
@@ -324,9 +326,3 @@ pub fn under_contents_heading(lines: [PageLine], first_line: u64) -> bool {
     false
 }
 
-/// An HTML page whose text says "contents" or "chapters".
-pub fn says_contents(lines: [PageLine], address: str) -> bool {
-    if address.contains("contents") || address.contains("toc") { return true }
-    for l in lines { for w in words(l.text) { if w == "contents" || w == "chapters" { return true } } }
-    false
-}
