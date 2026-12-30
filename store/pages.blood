@@ -30,7 +30,8 @@ priv const AHEAD_MOST_MS: u64 = 120_000
 
 priv const PAGES_SCHEMA: str = "CREATE TABLE IF NOT EXISTS host (name TEXT PRIMARY KEY, last_at INTEGER NOT NULL, closed_until INTEGER NOT NULL, closed_why TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS robots (host TEXT PRIMARY KEY, status INTEGER NOT NULL, body TEXT NOT NULL, at_ms INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS page (address TEXT PRIMARY KEY, status INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, location TEXT NOT NULL, etag TEXT NOT NULL, modified TEXT NOT NULL, at_ms INTEGER NOT NULL);"
+CREATE TABLE IF NOT EXISTS page (address TEXT PRIMARY KEY, status INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, location TEXT NOT NULL, etag TEXT NOT NULL, modified TEXT NOT NULL, at_ms INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS search (at_ms INTEGER NOT NULL);"
 
 priv fn pages_error(e: bsqlite.Error) -> PagesError {
     if e is .Full { .Disk } else if e is .Io { .Disk } else { .Damaged }
@@ -165,4 +166,28 @@ pub fn save_page(home: str, address: str, p: SavedPage) needs { std.sys.Fs } fai
     defer bsqlite.Database.close(move db)
     run_sql(mut db, "INSERT OR REPLACE INTO page VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         [val(address), num(p.status), val(p.kind), val(p.body), val(p.location), val(p.etag), val(p.modified), num(p.at_ms)])?
+}
+
+priv const SEARCHES_MOST: u64 = 10
+priv const MINUTE_MS: u64 = 60_000
+
+/// Takes one of the 10 searches of a minute. Gives the time to wait when there is none, and then
+/// takes none.
+pub fn search_turn(home: str, now_ms: u64) -> u64 needs { std.sys.Fs } fails { PagesError } {
+    let lock = locked(home, "pages.lock")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let db = open_pages(home)?
+    defer bsqlite.Database.close(move db)
+    step_sql(mut db, "BEGIN IMMEDIATE")?
+    let old: u64 = if now_ms > MINUTE_MS { now_ms - MINUTE_MS } else { 0 }
+    run_sql(mut db, "DELETE FROM search WHERE at_ms <= ?1", [num(old)])?
+    let rows = read_sql(mut db, "SELECT at_ms FROM search ORDER BY at_ms LIMIT 20", [])?
+    if rows.len() >= SEARCHES_MOST {
+        let oldest = cell_number(rows, 0, 0)
+        step_sql(mut db, "COMMIT")?
+        return if oldest + MINUTE_MS > now_ms { oldest + MINUTE_MS - now_ms } else { 1 }
+    }
+    run_sql(mut db, "INSERT INTO search VALUES (?1)", [num(now_ms)])?
+    step_sql(mut db, "COMMIT")?
+    0
 }

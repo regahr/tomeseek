@@ -28,7 +28,8 @@ pub struct Opened {
 /// The page was not opened, and why.
 pub enum NotOpened { Why { text: str } }
 
-priv const REQUESTS_MOST: u64 = 20
+/// The most requests of one command.
+pub const REQUESTS_MOST: u64 = 20
 priv const REDIRECTS_MOST: u64 = 5
 priv const DAY_MS: u64 = 86_400_000
 priv const PAGE_KEPT_MS: u64 = 2_592_000_000
@@ -72,7 +73,8 @@ priv fn checked(policy: Policy, text: str) -> tome_core.Address fails { tome_cor
 /// Resolves the name and examines each number. One local number refuses the host. curl then gets
 /// these numbers, thus a second answer of the name server cannot send it elsewhere.
 priv fn pin_of(policy: Policy, a: tome_core.Address) -> str needs { std.sys.Dns } fails { NotOpened } {
-    if policy.test_port > 0 && a.scheme == "http" && a.host == "127.0.0.1" && a.port == policy.test_port { return "" }
+    // The test build sends each request to the server on 127.0.0.1 (see `exchange`).
+    if policy.test_port > 0 { return "" }
     let found: Vec<str> = try { std.sys.Dns.resolve(a.host)? } catch { _ => fail no("the name ${a.host} does not resolve") }
     if found.len() == 0 { fail no("the name ${a.host} does not resolve") }
     let seen = Set.new<str>()
@@ -97,18 +99,38 @@ priv fn wait_seconds(value: str) -> u64 {
     std.num.min(n, 31_536_000)
 }
 
+/// Each request that went out, one line in requests.log: time, status, address.
+priv fn record(home: str, at_ms: u64, status: u64, address: str) needs { std.sys.Fs } {
+    try {
+        let fd: std.os.Fd = std.sys.Fs.open("$home/requests.log", std.sys.OpenHow.Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, "$at_ms\t$status\t$address\n")?
+    } catch { std.sys.IoError { .. } => () }
+}
+
 /// One request to a host whose lock the caller holds: the turn, the wait, curl, and the answer
 /// of a host that refuses.
 priv fn exchange(home: str, policy: Policy, a: tome_core.Address, pin: str, gap_ms: u64, etag: str, modified: str, mut left: u64) -> Reply needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { NotOpened, tome_store.PagesError } {
     let host = host_name(a)
     if left == 0 { fail no("the command reached its limit of $REQUESTS_MOST requests") }
     left -= 1
+    if a.host == "api.github.com" && a.path.starts_with("/search/") {
+        // GitHub permits 10 searches a minute without a key, for all commands together.
+        let wait = tome_store.search_turn(home, now_ms())?
+        if wait > 0 {
+            std.sys.Clock.sleep(std.time.millis(wait.to_i64()))
+            if tome_store.search_turn(home, now_ms())? > 0 { fail no("the 10 searches of this minute are used. Ask again in one minute") }
+        }
+    }
     let turn = tome_store.reserve(home, host, gap_ms, now_ms())?
     if turn.closed.len() > 0 { fail no("$host is closed for now: ${turn.closed}") }
     if turn.wait_ms > 0 { std.sys.Clock.sleep(std.time.millis(turn.wait_ms.to_i64())) }
     let pid = std.sys.Process.pid()
+    // In the test build an https address is asked at the local server, under its host name.
+    let away = policy.test_port > 0 && a.scheme == "https"
+    let target: str = if away { "${local_root(policy)}/${a.host}${a.path}" } else { tome_core.address_text(a) }
     let ask = Ask {
-        address: tome_core.address_text(a), proto: a.scheme.clone(), pin: pin.clone(), agent: policy.agent.clone(),
+        address: target, proto: if away { "http" } else { a.scheme.clone() }, pin: pin.clone(), agent: policy.agent.clone(),
         etag: etag.clone(), modified: modified.clone(), head_file: "$home/answer.$pid.head", body_file: "$home/answer.$pid.body",
     }
     let got: Result<Reply, NotOpened> = try curl(ask)
@@ -118,6 +140,14 @@ priv fn exchange(home: str, policy: Policy, a: tome_core.Address, pin: str, gap_
         .Err(e) => fail e,
     }
     let now = now_ms()
+    record(home, now, r.status, tome_core.address_text(a))
+    if (r.status == 403 || r.status == 429) && r.remaining == "0" {
+        // Not a refusal of us: the limit of the hour is used. The host opens again at its time.
+        let until = std.num.parse_u64(r.reset) ?? 0
+        until = std.num.min(std.num.max(until * 1000, now + 60_000), now + DAY_MS)
+        tome_store.close_host(home, host, until, "its limit of requests without a key is used for now")?
+        fail no("$host says that the limit of requests is used. Ask again in ${(until - now) / 60_000 + 1} minutes")
+    }
     if r.status == 401 || r.status == 403 {
         tome_store.close_host(home, host, now + DAY_MS, "it answered ${r.status}, a refusal")?
         fail no("$host answered ${r.status} (refused). The tool leaves this host for one day")
@@ -168,6 +198,8 @@ priv fn robots_of(home: str, policy: Policy, a: tome_core.Address, mut left: u64
 /// The answer for one address, with no redirect followed: from pages.db when it still counts,
 /// else from the host.
 priv fn one_page(home: str, policy: Policy, a: tome_core.Address, mut left: u64) -> tome_store.SavedPage needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } fails { NotOpened, tome_store.PagesError } {
+    let door = tome_core.closed_door(a.host)
+    if door.len() > 0 { fail no(door) }
     let text = tome_core.address_text(a)
     let old = tome_store.saved_page(home, text)?
     if old is .Some(p) { if policy.offline || still_counts(p, now_ms()) { return copy_page(p) } }
@@ -215,10 +247,10 @@ priv fn copy_page(p: tome_store.SavedPage) -> tome_store.SavedPage {
 }
 
 /// Opens one page through the gate. A redirect is a new address, and it passes the full gate
-/// again. A typed address that the rule refuses fails `BadAddress`.
-pub fn open_page(home: str, policy: Policy, typed: str) -> Opened needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } fails { NotOpened, tome_core.BadAddress, tome_store.PagesError } {
+/// again. A typed address that the rule refuses fails `BadAddress`. `left` is the count of
+/// requests that the command can still make.
+pub fn open_page(home: str, policy: Policy, typed: str, mut left: u64) -> Opened needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } fails { NotOpened, tome_core.BadAddress, tome_store.PagesError } {
     let at = checked(policy, typed)?
-    let left = REQUESTS_MOST
     for _ in 0..REDIRECTS_MOST + 1 {
         let p = one_page(home, policy, at, mut left)?
         if p.status == 404 || p.status == 410 { fail no("the host has no page at this address (${p.status})") }

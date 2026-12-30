@@ -49,3 +49,13 @@ test "pages: a saved page and a saved robots.txt come back as they were" {
         done(dir)
     }
 }
+
+test "pages: ten searches in one minute, for all commands" {
+    provide { std.sys.Host } {
+        let dir = fresh()?
+        for i in 0..10u64 { assert search_turn(dir, 100_000 + i)? == 0 }
+        assert search_turn(dir, 100_100)? == 59_900
+        assert search_turn(dir, 160_010)? == 0
+        done(dir)
+    }
+}

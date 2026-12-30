@@ -28,6 +28,9 @@ priv struct Reply {
     etag: str = ""
     modified: str = ""
     retry_after: str = ""
+    /// GitHub says how many requests of its hour are left, and when the hour starts again.
+    remaining: str = ""
+    reset: str = ""
     body: str = ""
 }
 
@@ -58,7 +61,7 @@ priv fn curl_trouble(code: u64) -> str {
 priv fn read_head(text: str, mut r: Reply) {
     for line in text.split("\n") {
         if line.starts_with("HTTP/") {
-            r.kind = ""; r.location = ""; r.etag = ""; r.modified = ""; r.retry_after = ""
+            r.kind = ""; r.location = ""; r.etag = ""; r.modified = ""; r.retry_after = ""; r.remaining = ""; r.reset = ""
             continue
         }
         let colon: u64 = line.find(":") ?? line.len()
@@ -71,6 +74,8 @@ priv fn read_head(text: str, mut r: Reply) {
         else if name == "etag" { r.etag = value }
         else if name == "last-modified" { r.modified = value }
         else if name == "retry-after" { r.retry_after = value }
+        else if name == "x-ratelimit-remaining" { r.remaining = value }
+        else if name == "x-ratelimit-reset" { r.reset = value }
     }
 }
 
