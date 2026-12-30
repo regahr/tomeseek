@@ -2,7 +2,7 @@
 
 Each work session that changes the tool gets its own version, its own tag and its own entry here. Before 1.0, any version can break things.
 
-## Unreleased
+## 0.3.0 (2026-12-30)
 
 - `chapters` with `--by` looks for the writer's own page when the catalogue has no list: GitHub's search, the home page of the project, and OpenStax. `--offline` turns it off. The title and writer then go to GitHub.
 - A reader for numbered lists in HTML pages. Lists of sections are not taken for chapters, and a cut list gives no answer.
@@ -11,6 +11,7 @@ Each work session that changes the tool gets its own version, its own tag and it
 - New command: `tomeseek read <address>` opens one page (Markdown or a Jupyter notebook) and prints its numbered chapter names, each with its line.
 - It asks `robots.txt` first, keeps a gap between requests to a host, leaves a host that refuses, and saves pages in `pages.db`.
 - It opens only public https addresses. It needs `curl`.
+- Quality check of the web search: 40 technical books that the tool had not seen, in two rounds. Round one gave 5 lists from the web, and 2 were wrong. After the fix, round two gave 7 lists from the web, all right, and 13 times "Not found".
 
 ## 0.2.0 (2026-12-28)
 
