@@ -1,0 +1,41 @@
+namespace tome_core
+
+fn names_of(c: Contents) -> str {
+    let out = ""
+    for ch in c.chapters { out.push("${ch.n}:${ch.name}@${ch.line};") }
+    out
+}
+
+test "html: numbers in the text of list items, over more lists" {
+    let body = "<h2>Contents</h2>\n<ul>\n<li><span class=\"num\">1.</span><a href=\"a.html\">Small Seeds</a>\n</li>\n<li class=x><span class=num>&nbsp;</span><a href=\"a.html#note\">A Note: &rsquo;hi&rsquo;</a></li>\n<li><span class=num>2.</span><a href=b.html>Wet &amp; Soil</a></li>\n</ul>\n<h2><span class=num>II.</span> Part two</h2>\n<ul>\n <li><a href=c.html>3 Long Roots</a></li>\n <li> <a href=p>Part I: Basics</a></li>\n  <ul><li><a href=d>4 Green Leaves</a></li>\n  <li><a href=e>5 Ripe Fruit</a></li></ul>\n</ul>\n"
+    assert names_of(html_contents(body)) == "1:Small Seeds@3;2:Wet & Soil@6;3:Long Roots@10;4:Green Leaves@12;5:Ripe Fruit@13;"
+}
+
+test "html: table cells in columns are put in the order of their numbers" {
+    let body = "<table><tr>\n<td><a href=p.pdf>Preface</a></td>\n<td><small>1</small> <a href=a>Small Seeds</a> <sup><a href=https://x.example/c>code</a></sup></td>\n<td><small>4</small> <a href=d>Green Leaves</a></td></tr>\n<tr><td><small>2</small> <a href=b>Wet Soil</a></td>\n<td><small>5</small> <a href=e>Ripe Fruit</a></td></tr>\n<tr><td><small>3</small> <a href=c>Long Roots</a></td></tr></table>\n"
+    assert names_of(html_contents(body)) == "1:Small Seeds@3;2:Wet Soil@5;3:Long Roots@7;4:Green Leaves@4;5:Ripe Fruit@6;"
+    assert html_contents("<table><tr><td>1 <a href=a>A thing</a></td><td>3 <a href=c>Other thing</a></td><td>4 x</td><td>5 y thing</td><td>6 z thing</td></tr></table>").chapters.len() == 0
+}
+
+test "html: an ordered list that has the numbers only as a list" {
+    let body = "<ol class=toc>\n <li><a href=\"00.html\">Introduction</a>\n <li>\n  <h3>(Part 1: Language)</h3>\n  <a href=\"01.html\">Small Seeds</a>\n </li>\n <li><a href=\"02.html\">Wet Soil</a>\n <li><a href=\"03.html\">Long Roots</a>\n <li><a href=\"04.html\">Green Leaves</a>\n <li><a href=\"05.html\">Ripe Fruit</a>\n</ol>\n"
+    assert names_of(html_contents(body)) == "1:Small Seeds@5;2:Wet Soil@7;3:Long Roots@8;4:Green Leaves@9;5:Ripe Fruit@10;"
+}
+
+test "html: notes and links outside are no list, and scripts do not count" {
+    let notes = "<ol><li><a href=#cite1>Ref one</a></li><li><a href=#cite2>Ref two</a></li><li><a href=#cite3>Ref three</a></li><li><a href=#cite4>Ref four</a></li><li><a href=#cite5>Ref five</a></li></ol>"
+    assert html_contents(notes).chapters.len() == 0
+    let script = "<script>var x = '<ol><li>1. a thing</li></ol>'</script><p>text</p>"
+    assert html_contents(script).chapters.len() == 0
+    assert html_contents("<ul><li>1. One thing</li><li>2. Two thing</li></ul>").why.len() > 0
+}
+
+test "html: the text of the page and the link to a contents page" {
+    let l = html_lines("<html><head><title>Deep Gardens</title></head>\n<body><h1>Deep <em>Gardens</em></h1>\n<p>by Ann Strider</p></body>")
+    assert l.len() == 3
+    assert l[1].text == "Deep Gardens"
+    assert l[2].text == "by Ann Strider"
+    assert contents_link("<a href=about.html>About</a> <a href=\"contents.html\">Read now</a>") == "contents.html"
+    assert contents_link("<a href=x.html>Table of Contents</a>") == "x.html"
+    assert contents_link("<a href=x.html>Buy</a>") == ""
+}

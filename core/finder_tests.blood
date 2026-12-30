@@ -1,0 +1,42 @@
+namespace tome_core
+
+test "finder: the words of a question" {
+    assert query_text("Deep Gardens: Ann's \"Book\" é") == "Deep%20Gardens%3A%20Ann%27s%20%22Book%22%20%C3%A9"
+}
+
+test "finder: the answers of GitHub" {
+    let r = read_repos("{\"total_count\": 2, \"items\": [{\"full_name\": \"a/b\", \"owner\": {\"login\": \"a\", \"type\": \"Organization\"}, \"description\": null, \"homepage\": \"https://x.example\", \"default_branch\": \"dev\", \"fork\": false}]}")?
+    assert r.len() == 1
+    assert r[0].login == "a" && r[0].organisation && r[0].description == "" && r[0].branch == "dev" && r[0].homepage == "https://x.example"
+    let a = read_repos("[{\"full_name\": \"a/c\", \"owner\": {\"login\": \"a\", \"type\": \"User\"}, \"default_branch\": \"main\", \"fork\": true}]")?
+    assert a[0].fork && !a[0].organisation
+    assert read_account_name("{\"login\": \"a\", \"name\": \"Ann Strider\"}")? == "Ann Strider"
+    assert read_account_name("{\"login\": \"a\", \"name\": null}")? == ""
+    assert read_logins("{\"items\": [{\"login\": \"a\"}, {\"login\": \"b\"}]}")? == ["a", "b"]
+    assert read_listing("[{\"name\": \"README.md\", \"type\": \"file\"}, {\"name\": \"src\", \"type\": \"dir\"}]")? == ["README.md", "src/"]
+    assert try { let _ = read_repos("<html>")?; false } catch { BadAnswer {} => true }
+}
+
+test "finder: the order of the contents files" {
+    let f = contents_files(["index.ipynb", "README.md", "Contents.md", "ToC.md", "summary.md", "SUMMARY.md", "code.py", "contents.png"])
+    assert f == ["SUMMARY.md", "summary.md", "ToC.md", "Contents.md", "README.md", "index.ipynb"]
+    assert contents_files(["readme.md", "book.toml", "src/"]) == ["src/SUMMARY.md", "readme.md"]
+}
+
+test "finder: a book summary file with no numbers" {
+    let c = summary_contents("# Summary\n\n[Introduction](i.md)\n\n- [Small Seeds](a.md)\n  - [A part of it](a1.md)\n- [Wet Soil](b.md)\n- [Long Roots](c.md)\n- [Green Leaves](d.md)\n- [Ripe Fruit](e.md)\n- [Appendix](x.md)\n")
+    assert c.chapters.len() == 5
+    assert c.chapters[0].name == "Small Seeds" && c.chapters[0].line == 5 && c.chapters[0].n == 0
+}
+
+test "openstax: the list that the page carries, with its title and writers" {
+    let body = "<meta data-x name=\"citation_book_title\" content=\"Deep Gardens\"><meta name=\"citation_author\" content=\"Ann Strider\">\n<script>x = {\"tree\":{\"title\":\"Deep Gardens\",\"contents\":[{\"title\":\"Preface\",\"toc_type\":\"book-content\"},{\"title\":\"\\u003cspan class=\\\"os-number\\\">1\\u003c/span> \\u003cspan class=\\\"os-text\\\">Small Seeds\\u003c/span>\",\"toc_type\":\"chapter\"},{\"title\":\"Unit\",\"toc_type\":\"unit\",\"contents\":[{\"title\":\"2 Wet Soil\",\"toc_type\":\"chapter\"},{\"title\":\"3 Long Roots\",\"toc_type\":\"chapter\"}]},{\"title\":\"4 Green Leaves\",\"toc_type\":\"chapter\"},{\"title\":\"5 Ripe Fruit\",\"toc_type\":\"chapter\"}]}}</script>\n"
+    let c = openstax_contents(body)
+    assert c.chapters.len() == 5
+    assert c.chapters[0].name == "Small Seeds" && c.chapters[4].n == 5 && c.chapters[0].line == 2
+    let b = openstax_book(body)
+    assert b.len() == 2 && b[0].text == "Deep Gardens" && b[1].text == "Ann Strider"
+    assert openstax_slug("Deep Gardens: Volume 1") == "deep-gardens-volume-1"
+    assert openstax_has("<loc>https://openstax.org/rex/sitemaps/deep-gardens.xml</loc>", "deep-gardens")
+    assert !openstax_has("<loc>https://openstax.org/rex/sitemaps/deep-gardens.xml</loc>", "gardens")
+}

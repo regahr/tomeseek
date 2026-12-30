@@ -1,0 +1,108 @@
+namespace tome_core
+
+// Made-up books, writers and projects. Nothing here is real text.
+
+fn who(w: str) -> Vec<Person> { persons(w) }
+fn page(body: str) -> Vec<PageLine> { markdown_lines(body) }
+
+test "owner: typed writers" {
+    let p = who("Ann B. Strider and Lee Van-Dorn")
+    assert p.len() == 2
+    assert p[0].given == "ann" && p[0].surname == ["strider"]
+    assert p[1].given == "lee" && p[1].surname == ["van", "dorn"]
+    assert who("Van-Dorn")[0].given == ""
+    assert who("Strider, Moss, Reed").len() == 3
+}
+
+test "owner: an account fits with surname and first name or initial" {
+    let p = who("Ann Strider")
+    assert account_fits("Ann Strider", p.view_of())
+    assert account_fits("A. Strider", p.view_of())
+    assert account_fits("Ann B. Strider", p.view_of())
+    assert !account_fits("Bob Strider", p.view_of())
+    assert !account_fits("Strider", p.view_of())
+    assert !account_fits("Ann Striderson", p.view_of())
+    assert !account_fits("", p.view_of())
+    assert !account_fits("Ann Strider", who("Strider").view_of())
+}
+
+test "owner: the title, and not a longer title" {
+    for good in ["# Deep Gardens", "the book [Deep Gardens](x) by me", "source of \"Deep Gardens\" book", "Deep Gardens (Ann Strider 2022)", "code for the book Deep Gardens", "Deep Gardens: a second look", "Deep Gardens by Ann"] {
+        assert names_title(good, "Deep Gardens")
+    }
+    for bad in ["# Deep Gardens with Python", "Grokking Deep Gardens", "Deep Gardens for Coders", "Deep Gardens and the Game", "a course on deep gardens from scratch", "Gardens, deep"] {
+        assert !names_title(bad, "Deep Gardens")
+    }
+    assert names_title("Hands-On Pots with Clay-Kit, Wheels and Kilns", "Hands On Pots with Clay Kit, Wheels and Kilns")
+}
+
+test "owner: the title is the project's own, not a book that it only cites" {
+    assert own_title_line(page("# Deep Gardens\n\ntext\n").view_of(), "Deep Gardens") == 1
+    assert own_title_line(page("Notebooks\n=====\n\nThe code of my book [Deep Gardens](x).\n").view_of(), "Deep Gardens") == 4
+    assert own_title_line(page("# Wild Fields\n\nThe sequel to my book Deep Gardens.\n").view_of(), "Deep Gardens") == 0
+    assert own_title_line(page("# Wild Fields\n\nSee also the book Deep Gardens.\n").view_of(), "Deep Gardens") == 0
+    assert own_title_line(page("# Wild Fields\n\nDeep Gardens is nice.\n").view_of(), "Deep Gardens") == 0
+}
+
+test "owner: the words of somebody else's work" {
+    for t in ["An unofficial copy", "All credit to her and the publisher.", "Tradução em Português do livro", "中文翻译", "の日本語翻訳", "A summary of the book", "Notes for the book", "my notes on it", "traducción del libro"] {
+        assert says_other_work(t)
+    }
+    for t in ["Exercise solutions are in appendix C", "Chapter summaries", "Several community translations are also available.", "release notes", "Here is a summary of best practices", "notes for readers"] {
+        assert !says_other_work(t)
+    }
+    assert name_says_other_work("pots-summary", "")
+    assert name_says_other_work("pots", "Solutions to the book")
+    assert !name_says_other_work("pots", "The code of the book")
+}
+
+test "owner: an official source" {
+    assert says_official(page("This repository contains the source of the book.\n").view_of())
+    assert says_official(page("You will find the code for all examples throughout the book.\n").view_of())
+    assert !says_official(page("My code for the book.\n").view_of())
+}
+
+test "owner: a list in another script is refused" {
+    let zh = contents(page("1. 第一章\n2. 第二章\n3. 第三章\n4. 第四章\n5. 第五章\n").view_of())
+    assert foreign_script(zh.chapters.view_of(), "Deep Gardens")
+    let en = contents(page("1. Small Seeds\n2. Wet Soil\n3. Long Roots\n4. Green Leaves\n5. Ripe α Fruit\n").view_of())
+    assert !foreign_script(en.chapters.view_of(), "Deep Gardens")
+}
+
+test "owner: the edition on the page" {
+    let l = page("Notebooks, 3rd edition\n=====\nfor the second edition see x\n")
+    assert page_edition(l.view_of(), 1) == 3
+    assert page_edition(page("# Deep Gardens\n\nnothing\n").view_of(), 1) == 0
+}
+
+test "owner: closed doors" {
+    assert closed_door("blog.bytebytego.com").len() > 0
+    assert closed_door("x.substack.com").len() > 0
+    assert closed_door("substack.com").len() > 0
+    assert closed_door("notsubstack.com") == ""
+    assert closed_door("www.manning.com") == ""
+}
+
+test "owner: summary of this title" {
+    assert says_other_work_on("# Summary of Deep Gardens", "Deep Gardens")
+    assert !says_other_work_on("A summary of best practices", "Deep Gardens")
+}
+
+test "owner: lines that only point to chapters are not names" {
+    let refs = contents(page("1. References for Chapter  1\n2. References for Chapter  2\n3. References for Chapter  3\n4. References for Chapter  4\n5. References for Chapter  5\n").view_of())
+    assert refs.chapters.len() == 0 || names_only_point(refs.chapters.view_of())
+    let names: Vec<Chapter> = []
+    for i in 1..6u64 { names.push(Chapter { n: i, label: "", name: "Exercise set $i", line: i }) }
+    assert names_only_point(names.view_of())
+    let good = contents(page("1. Small Seeds\n2. Wet Soil\n3. Long Roots\n4. Green Leaves\n5. Ripe Fruit\n").view_of())
+    assert !names_only_point(good.chapters.view_of())
+}
+
+test "owner: a plain numbered list needs a heading that says contents or chapters" {
+    assert under_contents_heading(page("## Table of Contents\n\n1. A thing\n").view_of(), 3)
+    assert under_contents_heading(page("Chapters\n--------\n\n1. A thing\n").view_of(), 4)
+    assert under_contents_heading(page("## Notebooks\n1. [A](a.ipynb)\n").view_of(), 2)
+    assert !under_contents_heading(page("## Notebooks\n1. A thing\n").view_of(), 2)
+    assert !under_contents_heading(page("## Setup\n\n1. Install it\n").view_of(), 3)
+    assert !under_contents_heading(page("1. A thing\n").view_of(), 1)
+}

@@ -1,0 +1,193 @@
+namespace tome_core
+
+// The words that go to GitHub and the reading of its answers. No network here.
+
+/// A project as GitHub names it.
+pub struct Repo {
+    pub full_name: str
+    pub login: str
+    pub organisation: bool = false
+    pub description: str = ""
+    pub homepage: str = ""
+    pub branch: str = "main"
+    pub fork: bool = false
+}
+
+pub struct BadAnswer {}
+
+priv const ITEMS_MOST: u64 = 100
+
+/// A text as a part of an address: each byte that is not a letter, a digit or - . _ ~ is coded.
+pub fn query_text(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(s) {
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '_' || b == '~' {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_hex(b.to_u64(), 2, std.enc.Case.Upper)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn parsed(json: str) -> std.json.Value fails { BadAnswer } {
+    try { std.json.Value.parse(json)? } catch { std.json.Bad { .. } => fail BadAnswer {} }
+}
+
+priv fn field(v: std.json.Value, name: str) -> str {
+    if v.get_view(name) is .Some(x) { if x.as_str_view() is .Some(s) { return "$s" } }
+    ""
+}
+
+/// A part of an address that GitHub can give: a name of a project, an account, a branch or a file.
+priv fn plain_part(s: str) -> bool {
+    if s.len() == 0 || s.len() > 100 || s == "." || s == ".." { return false }
+    for b in std.bytes.of_str(s) {
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '_') { return false }
+    }
+    true
+}
+
+priv fn repo_of(v: std.json.Value) -> Option<Repo> {
+    let full = field(v, "full_name")
+    let parts = full.split("/")
+    if parts.len() != 2 || !plain_part(parts[0]) || !plain_part(parts[1]) { return .None }
+    let organisation = false
+    if v.get_view("owner") is .Some(o) { organisation = field(o, "type") == "Organization" }
+    let branch = field(v, "default_branch")
+    if !plain_part(branch) { branch = "main" }
+    let fork = false
+    if v.get_view("fork") is .Some(f) { fork = f.as_bool() ?? false }
+    .Some(Repo {
+        full_name: full, login: parts[0].clone(), organisation, description: clean(field(v, "description")),
+        homepage: clean(field(v, "homepage")), branch, fork,
+    })
+}
+
+priv fn repos_in(v: std.json.Value) -> Vec<Repo> {
+    let out: Vec<Repo> = []
+    for i in 0..std.num.min(v.len(), ITEMS_MOST) {
+        if v.at_view(i) is .Some(x) { if repo_of(x) is .Some(r) { out.push(r) } }
+    }
+    out
+}
+
+/// The projects of a search answer, or of the list of one account.
+pub fn read_repos(json: str) -> Vec<Repo> fails { BadAnswer } {
+    let v = parsed(json)?
+    if v.is_array() { return repos_in(v) }
+    if v.get_view("items") is .Some(items) { if items.is_array() { return repos_in(items) } }
+    fail BadAnswer {}
+}
+
+/// The account names of a user search.
+pub fn read_logins(json: str) -> Vec<str> fails { BadAnswer } {
+    let v = parsed(json)?
+    let out: Vec<str> = []
+    if v.get_view("items") is .Some(items) {
+        for i in 0..std.num.min(items.len(), ITEMS_MOST) {
+            if items.at_view(i) is .Some(x) {
+                let login = field(x, "login")
+                if plain_part(login) { out.push(login) }
+            }
+        }
+    }
+    out
+}
+
+/// The public name of an account. "" when it gives none.
+pub fn read_account_name(json: str) -> str fails { BadAnswer } {
+    let v = parsed(json)?
+    if !v.is_object() { fail BadAnswer {} }
+    clean(field(v, "name"))
+}
+
+/// The names in the first folder of a project. A folder ends with "/".
+pub fn read_listing(json: str) -> Vec<str> fails { BadAnswer } {
+    let v = parsed(json)?
+    if !v.is_array() { fail BadAnswer {} }
+    let out: Vec<str> = []
+    for i in 0..std.num.min(v.len(), 1000) {
+        if v.at_view(i) is .Some(x) {
+            let name = field(x, "name")
+            if !plain_part(name) { continue }
+            if field(x, "type") == "dir" { out.push("$name/") } else { out.push(name) }
+        }
+    }
+    out
+}
+
+priv fn small_text(s: str) -> str {
+    let out = ""
+    for c in s.chars() { out.push_char(std.text.lower_char(std.text.Char(c))) }
+    out
+}
+
+/// The files of a project that can hold the contents, in the order in which they are read. A
+/// project of the mdBook tool (book.toml) keeps its SUMMARY.md in `src`.
+pub fn contents_files(names: [str]) -> Vec<str> {
+    let book = false
+    for n in names { if n == "book.toml" { book = true } }
+    let ranked: Vec<str> = []
+    if book { ranked.push("src/SUMMARY.md") }
+    for rank in 0..6u64 {
+        for n in names {
+            let low = small_text(n)
+            let text = low.ends_with(".md") || low.ends_with(".ipynb")
+            let fits = if rank == 0 { n == "SUMMARY.md" }
+                else if rank == 1 { n == "summary.md" }
+                else if rank == 2 { low == "toc.md" }
+                else if rank == 3 { text && low.contains("contents") }
+                else if rank == 4 { low == "readme.md" }
+                else { low == "index.ipynb" }
+            if fits && !ranked.contains(n.clone()) { ranked.push(n.clone()) }
+        }
+    }
+    ranked
+}
+
+/// The top entries of a SUMMARY.md that has no numbers: the bullets at the start of a line that
+/// link a file. Appendices and front matter are not chapters.
+pub fn summary_contents(body: str) -> Contents {
+    let chapters: Vec<Chapter> = []
+    let entries: Vec<Entry> = []
+    let n: u64 = 0
+    for raw in body.split("\n") {
+        n += 1
+        if !(raw.starts_with("- [") || raw.starts_with("* [")) { continue }
+        let line = clean(raw)
+        let end: u64 = line.find("](") ?? line.len()
+        if end >= line.len() || end <= 3 { continue }
+        let name: str = line[3..end].trim().clone()
+        let k = key(name)
+        if k.len() == 0 || is_matter(k) || an_appendix(name) || k == "appendix" { continue }
+        if chapters.len() >= 200 { break }
+        chapters.push(Chapter { n: 0, label: "", name: name.clone(), line: n })
+        entries.push(Entry { label: "", title: name, level: 0 })
+    }
+    if chapters.len() < 5 { return Contents { why: "the summary file has fewer than 5 entries" } }
+    let judged = judge(entries.view_of(), 0, "")
+    if judged.why.len() > 0 { return Contents { why: "the summary file is not a list of chapters: ${judged.why}" } }
+    Contents { read_as: "the top entries of a book summary file", chapters }
+}
+
+/// Home pages that the finder does not open: shops, social sites, and Manning, whose terms are
+/// not clear about programs. `read` still opens a Manning address that a person types.
+pub fn finder_skips(host: str) -> bool {
+    for h in ["github.com", "amazon.com", "amzn.to", "amzn.asia", "a.co", "manning.com", "mng.bz", "oreilly.com", "goodreads.com", "youtube.com",
+            "twitter.com", "x.com", "linkedin.com", "substack.com"] {
+        if host == h || host.ends_with(".$h") { return true }
+    }
+    host.starts_with("www.amazon.") || host.starts_with("amazon.")
+}
+
+/// The words of a title that are long enough to find a project by its name or description.
+pub fn title_hits(title: str, name: str, description: str) -> u64 {
+    let have = Set.new<str>()
+    for w in words("$name $description") { let _ = have.insert(w.clone()) }
+    let seen = Set.new<str>()
+    let n: u64 = 0
+    for w in words(title) { if w.len() >= 4 && seen.insert(w.clone()) && have.contains(w) { n += 1 } }
+    n
+}

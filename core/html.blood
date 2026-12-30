@@ -1,0 +1,389 @@
+namespace tome_core
+
+// A small HTML reader. It reads no script and it follows no style. It knows lists, table cells
+// and links, which is what a contents page is made of.
+
+priv const CELLS_MOST: u64 = 5000
+priv const NEST_MOST: u64 = 100
+
+priv fn entity(name: str) -> u32 {
+    match name {
+        "amp" => 38, "lt" => 60, "gt" => 62, "quot" => 34, "apos" => 39, "nbsp" => 32, "rsquo" => 0x2019, "lsquo" => 0x2018,
+        "ldquo" => 0x201C, "rdquo" => 0x201D, "mdash" => 0x2014, "ndash" => 0x2013, "hellip" => 0x2026, "eacute" => 0xE9,
+        "egrave" => 0xE8, "uuml" => 0xFC, "ouml" => 0xF6, "auml" => 0xE4, "ccedil" => 0xE7, "ntilde" => 0xF1, "copy" => 0xA9,
+        _ => 0,
+    }
+}
+
+priv fn code_of(name: str) -> u32 {
+    if !name.starts_with("#") { return entity(name) }
+    let b: [u8] = name
+    let hex = b.len() > 1 && (b[1] == 'x' || b[1] == 'X')
+    let from: u64 = if hex { 2 } else { 1 }
+    if b.len() <= from || b.len() - from > 6 { return 0 }
+    let v: u32 = 0
+    for i in from..b.len() {
+        let c = b[i]
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' } else if hex && c >= 'a' && c <= 'f' { c - 'a' + 10 } else if hex && c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return 0 }
+        v = v * (if hex { 16 } else { 10 }) + d.to_u32()
+    }
+    if v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF) { 0 } else { v }
+}
+
+/// The text with its entities read. An entity that is not known stays as it is.
+priv fn decode(s: str) -> str {
+    if !s.contains("&") { return s.clone() }
+    let b: [u8] = s
+    let out = ""
+    let plain: u64 = 0
+    let at: u64 = 0
+    while at < b.len() {
+        if b[at] != '&' { at += 1; continue }
+        let end = at + 1
+        while end < b.len() && end - at < 12 && b[end] != ';' && b[end] != '&' { end += 1 }
+        if end >= b.len() || b[end] != ';' { at += 1; continue }
+        let c = code_of(s[at + 1..end].clone())
+        if c == 0 { at += 1; continue }
+        out.push(s[plain..at])
+        out.push_char(std.text.Char(c))
+        at = end + 1
+        plain = at
+    }
+    out.push(s[plain..b.len()])
+    out
+}
+
+/// One tag or one text of the page, with the line where it starts.
+priv struct Token {
+    tag: str = ""
+    closing: bool = false
+    href: str = ""
+    text: str = ""
+    n: u64
+}
+
+priv fn name_byte(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') }
+
+priv fn small_ascii(s: str) -> str {
+    let out = ""
+    for c in s.chars() { out.push_char(std.text.lower_char(std.text.Char(c))) }
+    out
+}
+
+/// True when `b` has `want` (small letters) at `at`, in any case.
+priv fn at_word(b: [u8], at: u64, want: [u8]) -> bool {
+    if at + want.len() > b.len() { return false }
+    for i in 0..want.len() {
+        let c = b[at + i]
+        let low: u8 = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if low != want[i] { return false }
+    }
+    true
+}
+
+/// The value of `href` in the signs of a tag.
+priv fn href_of(inside: str) -> str {
+    let b: [u8] = inside
+    let at: u64 = 0
+    while at + 4 < b.len() {
+        if !(at_word(b, at, "href") && (at == 0 || b[at - 1] == ' ' || b[at - 1] == '\n' || b[at - 1] == '\t')) { at += 1; continue }
+        let i = at + 4
+        while i < b.len() && (b[i] == ' ' || b[i] == '=') { i += 1 }
+        if i >= b.len() { return "" }
+        let quote = b[i]
+        let quoted = quote == '"' || quote == '\''
+        if quoted { i += 1 }
+        let end = i
+        while end < b.len() && (if quoted { b[end] != quote } else { b[end] != ' ' && b[end] != '\n' }) { end += 1 }
+        return clean(decode(inside[i..end].clone()))
+    }
+    ""
+}
+
+/// Cuts the page into tags and texts, one time through it. Comments, scripts and styles go away.
+priv fn tokens(body: str) -> Vec<Token> {
+    let b: [u8] = body
+    let out: Vec<Token> = []
+    let at: u64 = 0
+    let line: u64 = 1
+    while at < b.len() {
+        if b[at] == '<' && at + 1 < b.len() && (name_byte(b[at + 1]) || b[at + 1] == '/' || b[at + 1] == '!') {
+            if at_word(b, at, "<!--") {
+                let end = at + 4
+                while end < b.len() && !at_word(b, end, "-->") { if b[end] == '\n' { line += 1 }; end += 1 }
+                at = std.num.min(end + 3, b.len())
+                continue
+            }
+            let closing = b[at + 1] == '/'
+            let from: u64 = at + if closing { 2 } else { 1 }
+            let stop = from
+            while stop < b.len() && name_byte(b[stop]) { stop += 1 }
+            let name = small_ascii(body[from..stop].clone())
+            // The end of the tag. A ">" inside quote marks does not end it.
+            let end = stop
+            let quote: u8 = 0
+            let began = line
+            while end < b.len() {
+                let c = b[end]
+                if c == '\n' { line += 1 }
+                if quote != 0 { if c == quote { quote = 0 } }
+                else if c == '"' || c == '\'' { if b[end - 1] == '=' { quote = c } }
+                else if c == '>' { break }
+                end += 1
+            }
+            let inside: str = body[stop..end].clone()
+            out.push(Token { tag: name.clone(), closing, href: if name == "a" && !closing { href_of(inside) } else { "" }, n: began })
+            at = std.num.min(end + 1, b.len())
+            if !closing && (name == "script" || name == "style") {
+                let shut: str = "</$name"
+                while at < b.len() && !at_word(b, at, shut) { if b[at] == '\n' { line += 1 }; at += 1 }
+            }
+            continue
+        }
+        // A text, up to the next "<" or the end of its line.
+        let end = at
+        if b[end] == '<' { end += 1 }
+        while end < b.len() && b[end] != '<' && b[end] != '\n' { end += 1 }
+        let text = clean(decode(body[at..end].clone()))
+        if text.len() > 0 { out.push(Token { text, n: line }) }
+        if end < b.len() && b[end] == '\n' { line += 1; end += 1 }
+        at = end
+    }
+    out
+}
+
+priv fn joined_text(mut into: str, piece: str) {
+    if into.len() > 0 { into.push(" ") }
+    into.push(piece)
+}
+
+priv fn lines_from(ts: [Token]) -> Vec<PageLine> {
+    let out: Vec<PageLine> = []
+    let cur = ""
+    let n: u64 = 0
+    for t in ts {
+        if t.text.len() == 0 { continue }
+        if t.n != n && cur.len() > 0 { out.push(PageLine { n, text: cur.clone() }); cur = "" }
+        n = t.n
+        joined_text(mut cur, t.text)
+    }
+    if cur.len() > 0 { out.push(PageLine { n, text: cur }) }
+    out
+}
+
+/// The text of an HTML page, one entry for each line of the file that has text.
+pub fn html_lines(body: str) -> Vec<PageLine> { lines_from(tokens(body).view_of()) }
+
+/// A list item or a table cell, with its own text (not the text of a list inside it).
+priv struct Cell {
+    row: bool = false
+    group: u64 = 0
+    text: str = ""
+    link: str = ""
+    href: str = ""
+    n: u64 = 0
+    link_n: u64 = 0
+    links: u64 = 0
+}
+
+/// One open `ol`, `ul` or `table`, and the item that collects text in it.
+priv struct Open {
+    ordered: bool = false
+    table: bool = false
+    id: u64 = 0
+    item: u64 = 0
+    active: bool = false
+}
+
+priv fn cells_of(ts: [Token]) -> Vec<Cell> {
+    let cells: Vec<Cell> = []
+    let stack: Vec<Open> = []
+    let groups: u64 = 0
+    let in_link = false
+    let link_taken = false
+    let skip: u64 = 0
+    for t in ts {
+        let tag: str = t.tag.clone()
+        let top = stack.len()
+        if tag == "ol" || tag == "ul" || tag == "table" {
+            if t.closing {
+                if top > 0 { stack.truncate(top - 1) }
+            } else if top < NEST_MOST {
+                // A list inside an item ends the own text of that item.
+                if top > 0 { stack[top - 1].active = false }
+                groups += 1
+                stack.push(Open { ordered: tag == "ol", table: tag == "table", id: groups })
+            }
+            in_link = false
+        } else if tag == "li" || tag == "td" || tag == "th" {
+            if top == 0 { continue }
+            if t.closing { stack[top - 1].active = false }
+            else if cells.len() < CELLS_MOST {
+                stack[top - 1].item = cells.len()
+                stack[top - 1].active = true
+                cells.push(Cell { row: tag != "li", group: stack[top - 1].id, n: t.n })
+                link_taken = false
+            }
+            in_link = false
+        } else if tag == "sup" || tag == "h2" || tag == "h3" || tag == "h4" {
+            // A note mark, or the heading of a part inside an item: not a part of the name.
+            if t.closing { if skip > 0 { skip -= 1 } } else { skip += 1 }
+        } else if tag == "a" {
+            in_link = !t.closing
+            if top > 0 && stack[top - 1].active && skip == 0 && !t.closing {
+                let i = stack[top - 1].item
+                cells[i].links += 1
+                if !link_taken { cells[i].href = t.href.clone(); link_taken = true } else { in_link = false }
+            }
+        } else if t.text.len() > 0 && top > 0 && stack[top - 1].active && skip == 0 {
+            let i = stack[top - 1].item
+            joined_text(mut cells[i].text, t.text)
+            if in_link {
+                if cells[i].link.len() == 0 { cells[i].link_n = t.n }
+                joined_text(mut cells[i].link, t.text)
+            }
+        }
+    }
+    cells
+}
+
+/// "1. Name", "1) Name", "1 Name" and "Chapter 1: Name". `.None` for "1.2 Name" and for no number.
+priv fn numbered(t: str) -> Option<Item> {
+    if worded_item(t) is .Some(w) { return .Some(Item { worded: true, n: w.n, name: w.name.clone() }) }
+    let digits = number_length(t)
+    if digits == 0 || digits >= t.len() { return .None }
+    let at = digits
+    let b: [u8] = t
+    if b[at] == '.' || b[at] == ')' || b[at] == ':' { at += 1 }
+    if at >= b.len() || b[at] != ' ' { return .None }
+    let name = rest_of(t, at)
+    if name.len() == 0 || (name.byte(0) >= '0' && name.byte(0) <= '9') { return .None }
+    .Some(Item { worded: false, n: std.num.parse_u64(t[0..digits]) ?? 0, name })
+}
+
+/// The chapter of a numbered item: the number from its text, the name from its link when it has
+/// one. The name stands on the line that is given.
+priv fn chapter_of(c: Cell) -> Option<Chapter> {
+    let .Some(it) = numbered(c.text) else { return .None }
+    let name: str = it.name.clone()
+    let line = c.n
+    if c.link.len() > 0 {
+        let linked: str = if numbered(c.link) is .Some(l) { l.name.clone() } else { c.link.clone() }
+        if name.contains(linked) && has_word(linked) { name = linked; line = c.link_n }
+    }
+    name = trim_name(name)
+    if !has_word(name) { return .None }
+    .Some(Chapter { n: it.n, label: "${it.n}", name, line })
+}
+
+priv fn relative(href: str) -> bool { href.len() > 0 && !href.starts_with("#") && !href.contains("://") && !href.starts_with("//") && !href.starts_with("mailto:") }
+
+/// The names of one ordered list whose text has no numbers: the number is the place in the list.
+/// An "Introduction" or "Preface" at the start and appendices are not chapters.
+priv fn ordered_list(cells: [Cell], ids: [u64]) -> Vec<Chapter> {
+    let out: Vec<Chapter> = []
+    let seen = Set.new<str>()
+    for i in ids {
+        let name = trim_name(if cells[i].link.len() > 0 { cells[i].link.clone() } else { cells[i].text.clone() })
+        if !relative(cells[i].href) || !seen.insert(cells[i].href.clone()) || numbered(cells[i].text) is .Some(_) { return [] }
+        let k = key(name)
+        if (out.len() == 0 && (is_matter(k) || k == "introduction")) || an_appendix(name) { continue }
+        if !has_word(name) { return [] }
+        let n = out.len() + 1
+        out.push(Chapter { n, label: "$n", name, line: if cells[i].link.len() > 0 { cells[i].link_n } else { cells[i].n } })
+    }
+    out
+}
+
+/// The numbered cells of one table in the order of their numbers, when the numbers are 1 to n
+/// with no gap and no repeat. Columns run down, thus the order of the page is not the order.
+priv fn table_list(cells: [Cell], ids: [u64]) -> Vec<Chapter> {
+    let found = Map.new<u64, Chapter>()
+    for i in ids {
+        if chapter_of(cells[i]) is .Some(c) {
+            if found.contains(c.n) { return [] }
+            found.insert(c.n, c)
+        }
+    }
+    let out: Vec<Chapter> = []
+    for n: u64 in 1..found.len() + 1 {
+        if found.get_view(n) is .Some(c) { out.push(Chapter { n: c.n, label: c.label.clone(), name: c.name.clone(), line: c.line }) } else { return [] }
+    }
+    out
+}
+
+/// A list of chapters that stands in the HTML: numbered table cells, numbered list items, or an
+/// ordered list whose numbers only the list itself has. It must pass the list rule.
+pub fn html_contents(body: str) -> Contents {
+    let cells = cells_of(tokens(body).view_of())
+    // The cells of each table and each list, in one pass.
+    let tables = Map.new<u64, Vec<u64>>()
+    let lists = Map.new<u64, Vec<u64>>()
+    let order: Vec<u64> = []
+    for i in 0..cells.len() {
+        let g = cells[i].group
+        if cells[i].row { tables.push_entry(g, i) }
+        else {
+            if !lists.contains(g) { order.push(g) }
+            lists.push_entry(g, i)
+        }
+    }
+    let runs: Vec<Run> = []
+    let open: Vec<Chapter> = []
+    let longest: u64 = 0
+    for i in 0..cells.len() {
+        if cells[i].row { continue }
+        if chapter_of(cells[i]) is .Some(c) {
+            add(mut open, mut longest, false, mut runs, Item { worded: false, n: c.n, name: c.name.clone() }, c.line)
+        }
+    }
+    close_run(mut open, false, mut runs)
+    tables.for_each(|_, ids| {
+        let c = table_list(cells.view_of(), ids.view_of())
+        if c.len() >= RUN_LEAST && runs.len() < RUNS_MOST { runs.push(Run { worded: false, chapters: c }) }
+    })
+    let read_as = "numbers in the text of an HTML page"
+    if runs.len() == 0 {
+        for g in order {
+            if lists.get_view(g) is .Some(ids) {
+                let c = ordered_list(cells.view_of(), ids.view_of())
+                if c.len() >= RUN_LEAST && runs.len() < RUNS_MOST { runs.push(Run { worded: false, chapters: c }) }
+            }
+        }
+        read_as = "an ordered list of an HTML page"
+    }
+    let best: u64 = runs.len()
+    for i in 0..runs.len() { if best == runs.len() || runs[i].chapters.len() > runs[best].chapters.len() { best = i } }
+    if best == runs.len() { return Contents { why: "the page has no numbered list of chapters" } }
+    let entries: Vec<Entry> = []
+    for c in runs[best].chapters { entries.push(Entry { label: c.label.clone(), title: c.name.clone(), level: 0 }) }
+    let judged = judge(entries.view_of(), 0, "")
+    if judged.why.len() > 0 { return Contents { why: "the list on the page is not a list of chapters: ${judged.why}" } }
+    let mine = names_key(runs[best].chapters.view_of())
+    let others: u64 = 0
+    for j in 0..runs.len() { if j != best && names_key(runs[j].chapters.view_of()) != mine { others += 1 } }
+    let chapters: Vec<Chapter> = []
+    for c in runs[best].chapters { chapters.push(Chapter { n: c.n, label: c.label.clone(), name: c.name.clone(), line: c.line }) }
+    Contents { read_as, chapters, other_lists: others }
+}
+
+/// The address of a contents page that the page links, or "".
+pub fn contents_link(body: str) -> str {
+    let href = ""
+    let text = ""
+    for t in tokens(body) {
+        if t.tag == "a" {
+            if t.closing && href.len() > 0 {
+                let w = words(text)
+                for x in w { if x == "contents" || x == "toc" { return href } }
+                href = ""
+            } else if !t.closing {
+                href = t.href.clone()
+                text = ""
+                let low = small_ascii(href)
+                if low.contains("contents") || low.contains("/toc.") || low.starts_with("toc.") { return href }
+            }
+        } else if href.len() > 0 && t.text.len() > 0 { joined_text(mut text, t.text) }
+    }
+    ""
+}
