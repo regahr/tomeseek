@@ -127,3 +127,13 @@ test "a number in the long title still counts" {
         done(dir)
     }
 }
+
+test "a catalogue that is a symbolic link is read" {
+    provide { std.sys.Host } {
+        let dir = loaded([book("/books/OL1M", "Some songs", "Al Writer")])?
+        std.sys.Fs.rename("$dir/home/catalogue.db", "$dir/real.db")?
+        std.sys.Fs.symlink("../real.db", "$dir/home/catalogue.db")?
+        assert title_kind(dir, "Some songs", "Writer")? == "${URL}OL1M"
+        done(dir)
+    }
+}

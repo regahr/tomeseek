@@ -191,7 +191,7 @@ priv fn remove_temporary(path: str) needs { std.sys.Fs } {
 /// Makes the export `file` from the catalogue in `home`. It writes a temporary file beside it,
 /// checks it, and renames it. An old export stays until then.
 pub fn export(home: str, file: str) -> ExportReport needs { std.sys.Fs } fails { ExportError } {
-    let source = "$home/catalogue.db"
+    let source = real_file("$home/catalogue.db")
     if !(std.sys.Fs.exists(source) ?? false) { fail .Missing }
     if (std.sys.Fs.exists(file) ?? true) && !is_export(file) { fail .NotOurs }
     // One export at a time, thus two of them never write the same temporary file.

@@ -57,8 +57,20 @@ priv struct Rows {
     ids: Set<i64>
 }
 
+/// The file that a path names, through symbolic links (8 at most). The database library opens
+/// no link.
+priv fn real_file(path: str) -> str needs { std.sys.Fs } {
+    let at: str = path.clone()
+    for _ in 0..8u64 {
+        let target: str = try { std.sys.Fs.read_link(at)? } catch { std.sys.IoError { .. } => return at }
+        let folder: str = std.path.parent(at) ?? "."
+        at = if target.starts_with("/") { target } else { "$folder/$target" }
+    }
+    at
+}
+
 priv fn open(home: str) -> bsqlite.Database needs { std.sys.Fs } fails { CatalogueError } {
-    let path = "$home/catalogue.db"
+    let path = real_file("$home/catalogue.db")
     if !(std.sys.Fs.exists(path) ?? false) { fail .Missing }
     try { bsqlite.Database.open(path)? } catch { e => fail read_error(e) }
 }
