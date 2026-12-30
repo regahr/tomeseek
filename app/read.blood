@@ -178,7 +178,8 @@ pub fn read_command(args: [str], home: str, test_port: u64, mut out: std.bytes.B
     let .Some(a) = parse_read(args) else { return usage(mut out, "Type one address: tomeseek read <address> [--title, --by, --isbn, --json, --offline].") }
     if a.isbn.len() > 0 && tome_core.isbn13(a.isbn) is .None { return usage(mut out, "An ISBN has 10 or 13 digits.") }
     let policy = tome_net.Policy { agent: AGENT, offline: a.offline, test_port }
-    let page: tome_net.Opened = try { tome_net.open_page(home, policy, a.address)? } catch {
+    let left = tome_net.REQUESTS_MOST
+    let page: tome_net.Opened = try { tome_net.open_page(home, policy, a.address, mut left)? } catch {
         tome_net.NotOpened.Why { text } => return none(a, text, mut out),
         tome_core.BadAddress { why } => {
             say(mut out, "This address is not opened: $why.")

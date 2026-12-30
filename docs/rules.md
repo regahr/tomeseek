@@ -160,6 +160,27 @@ Records are one book when they share a work, or when they share a surname and th
 
 With `--title`, `--by` and `--isbn` the answer says on which line the page has each one. They do not hide or change the list. When fewer than two are on the page, a note says so.
 
+## The search for the writer's page
+
+It runs only when the catalogue has no list, a title and a writer are typed, and `--offline` is not given. The code is in `core/owner.blood`, `core/finder.blood`, `core/html.blood`, `core/openstax.blood` and `app/find.blood`.
+
+1. Two questions to GitHub's project search: the title and the surname in name, description and README, then the title alone, most stars first. Copies are removed. 6 projects at most are read.
+2. A project counts only when all these hold:
+   - Its README or description names the title as its own: not a longer title, and not a sentence that only cites it ("sequel", "also", "companion").
+   - The account has the writer's surname and first name or initial in its public name. Or it is an organisation whose README says that it is the source or the official code, and it or its title page names the writer.
+   - Nothing says that it is somebody else's work: unofficial, a translation, notes or a summary of the book, "all credit to". For an organisation also these words in the name or description.
+3. Files, in this order: `SUMMARY.md`, `summary.md`, `ToC.md`, a file with "contents" in its name, `README.md`, `index.ipynb`. Then the home page that the project names, and one contents page that it links, when it names title and surname.
+4. A list is refused when its lines only point to chapters ("References for Chapter 3"), when it is in another script than the title, or when a plain numbered list has no heading that says contents or chapters.
+5. If no project has a list, the writer's account is found with the user search, and its projects whose name or description have words of the title are read.
+6. Two places with different lists give no list. A higher edition wins, and the answer names the other one.
+7. 20 requests at most for each command, 10 searches a minute for all commands together. When GitHub says that the hour's limit is used, the tool waits for its time.
+
+OpenStax: when its site map names the book, the first page gives the list. Its page forbids use in AI, thus `--json` has `"for_ai": false`.
+
+### Closed doors
+
+`substack.com` and `blog.bytebytego.com` are never opened, also by `read`: their terms forbid programs. The search does not open Manning, shops or social sites.
+
 ## Load safety
 
 The load turns a pack file into `catalogue.db` in the data folder. It is built so that an old catalogue stays usable until the new one is ready.

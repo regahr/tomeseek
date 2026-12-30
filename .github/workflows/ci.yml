@@ -20,4 +20,6 @@ jobs:
       - run: blood test --dev
       - run: blood test --release
       - run: blood build tomeseek.main -o tomeseek
+      - run: blood build tomeseek.localtest.main -o tomeseek-localtest
+      - run: tools/local_server_test.py ./tomeseek ./tomeseek-localtest
       - run: tools/guard.sh

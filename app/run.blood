@@ -27,6 +27,7 @@ priv struct Args {
     isbn: str = ""
     has_isbn: bool = false
     json: bool = false
+    offline: bool = false
     seed: str = ""
     look_ups: str = ""
 }
@@ -37,6 +38,7 @@ priv fn read_args(args: [str]) -> Option<Args> {
     while at < args.len() {
         let w = args[at].clone()
         if w == "--json" { a.json = true; at += 1; continue }
+        if w == "--offline" { a.offline = true; at += 1; continue }
         if w == "--by" || w == "--isbn" || w == "--seed" || w == "--look-ups" {
             if at + 1 >= args.len() { return .None }
             let v = args[at + 1].clone()

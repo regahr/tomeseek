@@ -19,3 +19,15 @@ The repository does not contain the dataset, the built catalogue or the full pac
 ## Pages that a person gives
 
 `tomeseek read <address>` opens the address that you type, under the rules in [rules.md](rules.md). The page belongs to its writer, and its licence is its own. The text is saved only in `pages.db` on your computer. The repository holds no saved page.
+
+## GitHub
+
+The search of `chapters` uses the GitHub API without a key, and raw files. GitHub says: "The primary rate limit for unauthenticated requests is 60 requests per hour." ([docs](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), read on 2026-12-30). The title and the writer that you type go to GitHub. Each project has its own licence.
+
+## OpenStax
+
+Its book pages say: "This book may not be used in the training of large language models or otherwise be ingested into large language models or generative AI offerings without OpenStax's prior written permission." (read on 2026-12-30). Answers from it carry `"for_ai": false`.
+
+## Sites that are not opened
+
+Substack, and `blog.bytebytego.com`, which runs on it. Substack's terms forbid crawling and scraping "through use of manual or automated means" (read on 2026-12-30).

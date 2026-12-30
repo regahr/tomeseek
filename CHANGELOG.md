@@ -4,6 +4,9 @@ Each work session that changes the tool gets its own version, its own tag and it
 
 ## Unreleased
 
+- `chapters` with `--by` looks for the writer's own page when the catalogue has no list: GitHub's search, the home page of the project, and OpenStax. `--offline` turns it off. The title and writer then go to GitHub.
+- A reader for numbered lists in HTML pages.
+- Substack pages are not opened.
 - New command: `tomeseek read <address>` opens one page (Markdown or a Jupyter notebook) and prints its numbered chapter names, each with its line.
 - It asks `robots.txt` first, keeps a gap between requests to a host, leaves a host that refuses, and saves pages in `pages.db`.
 - It opens only public https addresses. It needs `curl`.

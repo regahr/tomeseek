@@ -1,0 +1,555 @@
+namespace tomeseek
+
+// The web search of `tomeseek chapters`: only when the catalogue has no list. GitHub's search
+// gives projects, and each project must prove that it is the writer's page of this book.
+
+priv const CANDIDATES_MOST: u64 = 6
+priv const ACCEPTED_MOST: u64 = 3
+priv const FILES_MOST: u64 = 4
+priv const NOTES_MOST: u64 = 12
+
+/// One list that passed all the rules.
+priv struct Place {
+    address: str
+    chapters: Vec<tome_core.Chapter>
+    read_as: str
+    edition: u64
+    at_ms: u64
+    /// Where the page names the title and the surname.
+    title_sign: str
+    surname_sign: str
+    writer_proof: str
+    found_with: str
+    project: str
+    /// False when the site forbids use in AI.
+    for_ai: bool = true
+}
+
+/// What one search knows while it runs.
+priv struct Hunt {
+    home: str
+    test_port: u64
+    title: str
+    who: Vec<tome_core.Person>
+    left: u64
+    places: Vec<Place> = []
+    looked: Vec<str> = []
+    examined: Set<str>
+    /// Accounts whose public name is the writer's.
+    writers: Vec<str> = []
+    /// Answers of /users/<login> in this command.
+    names: Map<str, str>
+    found_with: str = "GitHub's own project search"
+}
+
+priv fn note(mut h: Hunt, text: str) {
+    if h.looked.len() < NOTES_MOST { h.looked.push(tome_core.clean(text)) }
+}
+
+/// Opens one page through the gate. `.None` when it is not opened. The reason is kept for a
+/// failure that is not a missing file.
+priv fn fetch(mut h: Hunt, address: str) -> Option<tome_net.Opened> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } fails { tome_store.PagesError } {
+    let policy = tome_net.Policy { agent: AGENT, offline: false, test_port: h.test_port }
+    try {
+        let page = tome_net.open_page(h.home, policy, address, mut h.left)?
+        .Some(move page)
+    } catch {
+        tome_net.NotOpened.Why { text } => {
+            if !text.starts_with("the host has no page") && !h.looked.contains(text.clone()) { note(mut h, text) }
+            .None
+        },
+        tome_core.BadAddress { why } => { note(mut h, "an address was not opened: $why"); .None },
+        tome_store.PagesError.Disk => fail .Disk,
+        tome_store.PagesError.Damaged => fail .Damaged,
+    }
+}
+
+priv fn raw_file(repo: tome_core.Repo, file: str) -> str { "https://raw.githubusercontent.com/${repo.full_name}/${repo.branch}/$file" }
+
+/// The lines of a file of a project and its list of chapters. `.None` for a notebook that is
+/// not readable.
+priv fn read_list(file: str, body: str) -> Option<tome_core.Contents> {
+    let low = ""
+    for c in file.chars() { low.push_char(std.text.lower_char(std.text.Char(c))) }
+    if low.ends_with(".ipynb") {
+        let lines: Vec<tome_core.PageLine> = try { tome_core.notebook_lines(body)? } catch { tome_core.BadNotebook {} => return .None }
+        return .Some(tome_core.contents(lines.view_of()))
+    }
+    let lines = tome_core.markdown_lines(body)
+    let found = tome_core.contents(lines.view_of())
+    if found.why.len() > 0 && low.ends_with("summary.md") { return .Some(tome_core.summary_contents(body)) }
+    .Some(found)
+}
+
+priv fn text_lines(file: str, body: str) -> Vec<tome_core.PageLine> {
+    if file.ends_with(".ipynb") {
+        return try { tome_core.notebook_lines(body)? } catch { tome_core.BadNotebook {} => [] }
+    }
+    tome_core.markdown_lines(body)
+}
+
+/// Each name stands on the line that is shown.
+priv fn all_stand(chapters: [tome_core.Chapter], lines: [tome_core.PageLine]) -> bool {
+    let by_line = Map.new<u64, u64>()
+    for i in 0..lines.len() { by_line.insert(lines[i].n, i) }
+    for c in chapters {
+        let .Some(i) = by_line.lookup(c.line) else { return false }
+        if !tome_core.stands(lines[i].text, c.name) { return false }
+    }
+    true
+}
+
+priv fn copy_chapters(c: [tome_core.Chapter]) -> Vec<tome_core.Chapter> {
+    let out: Vec<tome_core.Chapter> = []
+    for x in c { out.push(tome_core.Chapter { n: x.n, label: x.label.clone(), name: x.name.clone(), line: x.line }) }
+    out
+}
+
+/// What a project proved before its files are read.
+priv struct Proof {
+    edition: u64
+    title_sign: str
+    surname_sign: str
+    writer_proof: str
+}
+
+/// The public name of an account. `.None` when the account cannot be read.
+priv fn account_name(mut h: Hunt, login: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } fails { tome_store.PagesError } {
+    if h.names.get_view(login) is .Some(n) { return .Some("$n") }
+    let .Some(page) = fetch(mut h, "https://api.github.com/users/$login")? else { return .None }
+    let name: str = try { tome_core.read_account_name(page.body)? } catch { tome_core.BadAnswer {} => "" }
+    h.names.insert(login.clone(), name.clone())
+    .Some(name)
+}
+
+priv fn home_page(mut h: Hunt, repo: tome_core.Repo, proof: Proof) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } fails { tome_store.PagesError } {
+    if repo.homepage.len() == 0 { return }
+    let at: tome_core.Address = try { tome_core.address(repo.homepage)? } catch { tome_core.BadAddress { .. } => return }
+    if tome_core.finder_skips(at.host) { note(mut h, "${repo.full_name}: its home page ${at.host} is not opened by the search"); return }
+    let .Some(start) = fetch(mut h, tome_core.address_text(at))? else { return }
+    let start_lines = tome_core.html_lines(start.body)
+    // The site of the writer names the title and the surname, and is not somebody else's work.
+    let title_at = tome_core.title_line(start_lines.view_of(), h.title)
+    let surname_at = tome_core.surname_line(start_lines.view_of(), h.who.view_of())
+    if title_at == 0 || surname_at == 0 { note(mut h, "${start.address}: the page does not name this title and writer"); return }
+    for l in start_lines { if tome_core.says_other_work_on(l.text, h.title) { note(mut h, "${start.address}: it says that it is work about the book"); return } }
+    let page = start
+    let list = tome_core.html_contents(page.body)
+    if list.why.len() > 0 {
+        let link = tome_core.contents_link(page.body)
+        if link.len() == 0 { note(mut h, "${page.address}: ${list.why}"); return }
+        let base: tome_core.Address = try { tome_core.address(page.address)? } catch { tome_core.BadAddress { .. } => return }
+        let next: tome_core.Address = try { tome_core.resolve_address(base, link)? } catch { tome_core.BadAddress { .. } => return }
+        if next.host != base.host { return }
+        let .Some(second) = fetch(mut h, tome_core.address_text(next))? else { return }
+        page = second
+        list = tome_core.html_contents(page.body)
+        if list.why.len() > 0 { note(mut h, "${page.address}: ${list.why}"); return }
+    }
+    let lines = tome_core.html_lines(page.body)
+    if !all_stand(list.chapters.view_of(), lines.view_of()) { note(mut h, "${page.address}: a name does not stand on one line"); return }
+    if tome_core.foreign_script(list.chapters.view_of(), h.title) { note(mut h, "${page.address}: the list is in another script"); return }
+    if tome_core.names_only_point(list.chapters.view_of()) { note(mut h, "${page.address}: its lines point to chapters and do not name them"); return }
+    if !tome_core.says_contents(lines.view_of(), page.address) { note(mut h, "${page.address}: the page does not call its list contents or chapters"); return }
+    h.places.push(Place {
+        address: page.address.clone(), chapters: copy_chapters(list.chapters.view_of()), read_as: list.read_as.clone(), edition: proof.edition,
+        at_ms: page.at_ms, title_sign: "the start page of the writer's site (line $title_at)", surname_sign: "the same page (line $surname_at)",
+        writer_proof: "${repo.full_name} names this site as its home page. ${proof.writer_proof}", found_with: h.found_with.clone(), project: repo.full_name.clone(),
+    })
+}
+
+/// Reads the contents files of a project that proved that it is the writer's.
+priv fn files_of(mut h: Hunt, repo: tome_core.Repo, readme_name: str, readme: str, listing: [str], proof: Proof) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } fails { tome_store.PagesError } {
+    let tried: u64 = 0
+    let last = ""
+    for file in tome_core.contents_files(listing) {
+        if tried >= FILES_MOST { break }
+        tried += 1
+        let body = ""
+        let address = raw_file(repo, file)
+        let at_ms: u64 = 0
+        let own = file == readme_name
+        if own { body = readme.clone() }
+        let .Some(page) = fetch(mut h, address)? else { continue }
+        if !own { body = page.body.clone() }
+        at_ms = page.at_ms
+        let .Some(list) = read_list(file, body) else { continue }
+        if list.why.len() > 0 { last = "$file: ${list.why}"; continue }
+        let lines = text_lines(file, body)
+        let other = false
+        for l in lines { if tome_core.says_other_work_on(l.text, h.title) { other = true } }
+        if other { note(mut h, "${repo.full_name}: $file says that it is work about the book"); return }
+        if !all_stand(list.chapters.view_of(), lines.view_of()) { note(mut h, "${repo.full_name}: a name of $file does not stand on one line"); continue }
+        if tome_core.foreign_script(list.chapters.view_of(), h.title) { note(mut h, "${repo.full_name}: the list of $file is in another script"); return }
+        if tome_core.names_only_point(list.chapters.view_of()) { last = "$file: its lines point to chapters and do not name them"; continue }
+        if list.read_as == "a numbered list" && !file.contains("ontents") && !file.contains("oC") && !file.contains("toc") && !file.contains("UMMARY") && !file.contains("ummary") &&
+            !tome_core.under_contents_heading(lines.view_of(), list.chapters[0].line) {
+            last = "$file: its numbered list does not stand under a heading such as Contents or Chapters"
+            continue
+        }
+        h.places.push(Place {
+            address, chapters: copy_chapters(list.chapters.view_of()), read_as: list.read_as.clone(), edition: proof.edition, at_ms,
+            title_sign: proof.title_sign.clone(), surname_sign: proof.surname_sign.clone(), writer_proof: proof.writer_proof.clone(),
+            found_with: h.found_with.clone(), project: repo.full_name.clone(),
+        })
+        return
+    }
+    let before = h.places.len()
+    home_page(mut h, repo, proof)?
+    if h.places.len() == before && last.len() > 0 { note(mut h, "${repo.full_name}: $last") }
+}
+
+/// Is this project the writer's page of this book? Then its list is read.
+priv fn examine(mut h: Hunt, repo: tome_core.Repo) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } fails { tome_store.PagesError } {
+    if repo.fork || !h.examined.insert(repo.full_name.clone()) { return }
+    if tome_core.says_other_work_on("${repo.full_name} ${repo.description}", h.title) {
+        note(mut h, "${repo.full_name}: it says that it is work about the book")
+        return
+    }
+    let readme_name = "README.md"
+    let found = fetch(mut h, raw_file(repo, readme_name))?
+    if found is .None {
+        readme_name = "readme.md"
+        found = fetch(mut h, raw_file(repo, readme_name))?
+    }
+    let .Some(readme) = found else { note(mut h, "${repo.full_name}: it has no README.md"); return }
+    let lines = tome_core.markdown_lines(readme.body)
+    for l in lines {
+        if tome_core.says_other_work_on(l.text, h.title) { note(mut h, "${repo.full_name}: its README says that it is work about the book"); return }
+    }
+    // The title: the project's own, in its heading, a line about its book, or its description.
+    let title_at = tome_core.own_title_line(lines.view_of(), h.title)
+    let described = tome_core.markdown_lines("# ${repo.description}")
+    if title_at == 0 && tome_core.own_title_line(described.view_of(), h.title) == 0 {
+        note(mut h, "${repo.full_name}: it does not name this title as its own")
+        return
+    }
+    let title_sign: str = if title_at > 0 { "its README (line $title_at)" } else { "the description of the project" }
+    let surname_at = tome_core.surname_line(lines.view_of(), h.who.view_of())
+    let surname_sign: str = if surname_at > 0 { "its README (line $surname_at)" } else { "" }
+    let writer_proof = ""
+    let listing: Vec<str> = []
+    let listed = false
+    if !repo.organisation {
+        let .Some(name) = account_name(mut h, repo.login)? else { note(mut h, "${repo.full_name}: its account could not be read"); return }
+        if !tome_core.account_fits(name, h.who.view_of()) { note(mut h, "${repo.full_name}: the public name of its account is not the writer's"); return }
+        if !h.writers.contains(repo.login.clone()) { h.writers.push(repo.login.clone()) }
+        writer_proof = "The account ${repo.login} has the public name \"$name\"."
+        if surname_sign.len() == 0 { surname_sign = "the public name of the account" }
+    } else {
+        if tome_core.name_says_other_work(repo.full_name, repo.description) { note(mut h, "${repo.full_name}: it says that it is work about the book"); return }
+        if !tome_core.says_official(lines.view_of()) { note(mut h, "${repo.full_name}: an organisation that does not say that it is the official source"); return }
+        let named = tome_core.writer_line(lines.view_of(), h.who.view_of())
+        if named > 0 { writer_proof = "The organisation says that it is the official source and names the writer (README line $named)." }
+    }
+    let .Some(page) = fetch(mut h, "https://api.github.com/repos/${repo.full_name}/contents/?ref=${repo.branch}")? else { return }
+    listing = try { tome_core.read_listing(page.body)? } catch { tome_core.BadAnswer {} => [] }
+    if writer_proof.len() == 0 {
+        // A book project keeps its title page in src.
+        if listing.contains("book.toml") {
+            if fetch(mut h, raw_file(repo, "src/title-page.md"))? is .Some(title_page) {
+                let t = tome_core.markdown_lines(title_page.body)
+                let named = tome_core.writer_line(t.view_of(), h.who.view_of())
+                if named > 0 {
+                    writer_proof = "The organisation says that it is the official source, and its title page names the writer."
+                    surname_sign = "its title page (line $named)"
+                }
+            }
+        }
+        if writer_proof.len() == 0 { note(mut h, "${repo.full_name}: the organisation does not name the writer"); return }
+    }
+    let proof = Proof { edition: tome_core.page_edition(lines.view_of(), title_at), title_sign, surname_sign, writer_proof }
+    files_of(mut h, repo, readme_name, readme.body, listing.view_of(), proof)?
+}
+
+priv fn repos_at(mut h: Hunt, address: str) -> Vec<tome_core.Repo> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } fails { tome_store.PagesError } {
+    let .Some(page) = fetch(mut h, address)? else { return [] }
+    try { tome_core.read_repos(page.body)? } catch { tome_core.BadAnswer {} => { note(mut h, "GitHub gave an answer that the tool cannot read"); [] } }
+}
+
+/// The projects of an account of the writer whose name or description has words of the title.
+priv fn account_projects(mut h: Hunt, login: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } fails { tome_store.PagesError } {
+    let repos = repos_at(mut h, "https://api.github.com/users/$login/repos?per_page=100")?
+    let need: u64 = std.num.min(tome_core.title_hits(h.title, h.title, ""), 2)
+    if need == 0 { return }
+    // The best fits first: most words of the title. 4 projects at most.
+    let taken: u64 = 0
+    let most = tome_core.title_hits(h.title, h.title, "")
+    for step: u64 in 0..most {
+        let want = most - step
+        if want < need { break }
+        for r in repos {
+            if taken >= 4 || h.places.len() >= ACCEPTED_MOST { return }
+            let repo_name = r.full_name.split("/")
+            if r.fork || tome_core.title_hits(h.title, repo_name[1], r.description) != want { continue }
+            taken += 1
+            examine(mut h, r)?
+        }
+    }
+}
+
+/// A book that OpenStax publishes: its site map names it, and its page names title and writer.
+priv fn openstax(mut h: Hunt) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } fails { tome_store.PagesError } {
+    let slug = tome_core.openstax_slug(h.title)
+    let .Some(index) = fetch(mut h, "https://openstax.org/rex/sitemaps/index.xml")? else { return }
+    if !tome_core.openstax_has(index.body, slug) { return }
+    let .Some(page) = fetch(mut h, "https://openstax.org/books/$slug/pages/1-introduction")? else { return }
+    let book = tome_core.openstax_book(page.body)
+    let title_at = tome_core.title_line(book.view_of(), h.title)
+    let writer_at = tome_core.writer_line(book.view_of(), h.who.view_of())
+    if title_at == 0 || writer_at == 0 { note(mut h, "${page.address}: the page does not name this title and writer"); return }
+    let list = tome_core.openstax_contents(page.body)
+    if list.why.len() > 0 { note(mut h, "${page.address}: ${list.why}"); return }
+    h.places.push(Place {
+        address: page.address.clone(), chapters: copy_chapters(list.chapters.view_of()), read_as: list.read_as.clone(), edition: 0, at_ms: page.at_ms,
+        title_sign: "the data of the page (line $title_at)", surname_sign: "the data of the page (line $writer_at)",
+        writer_proof: "OpenStax publishes this book and names the writer on its page.", found_with: "the site map of OpenStax", project: "openstax.org",
+        for_ai: false,
+    })
+}
+
+priv fn surname_of(p: tome_core.Person) -> str { std.text.join(p.surname, " ") }
+
+priv fn hunt(mut h: Hunt) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } fails { tome_store.PagesError } {
+    let title_words = std.text.join(tome_core.words(h.title), " ")
+    let surname = surname_of(h.who[0])
+    let api = "https://api.github.com/search/repositories?per_page=5&q="
+    let first = repos_at(mut h, "$api${tome_core.query_text("$title_words $surname in:name,description,readme")}")?
+    let second = repos_at(mut h, "$api${tome_core.query_text("$title_words in:name,description")}&sort=stars&order=desc")?
+    // An account that has the surname in its name first, then the order of the answers.
+    let order: Vec<u64> = []
+    let both: Vec<tome_core.Repo> = []
+    for r in first { both.push(copy_repo(r)) }
+    for r in second { both.push(copy_repo(r)) }
+    let plain = surname.replace(" ", "")
+    for pass: u64 in 0..2u64 {
+        for i in 0..both.len() {
+            let login = std.text.join(tome_core.words(both[i].login), "")
+            if login.contains(plain) == (pass == 0) { order.push(i) }
+        }
+    }
+    let seen: u64 = 0
+    for i in order {
+        if seen >= CANDIDATES_MOST || h.places.len() >= ACCEPTED_MOST { break }
+        if both[i].fork || h.examined.contains(both[i].full_name) { continue }
+        seen += 1
+        examine(mut h, both[i])?
+    }
+    if h.places.len() > 0 { return }
+    // The writer's accounts that the search showed: their other projects.
+    let known: Vec<str> = h.writers.clone()
+    for i in 0..std.num.min(known.len(), 2) {
+        account_projects(mut h, known[i])?
+    }
+    if h.places.len() > 0 || known.len() > 0 { return }
+    // The user search with the full name of the writer.
+    if h.who[0].given.len() < 2 { return }
+    let full = "${h.who[0].given} $surname"
+    let .Some(page) = fetch(mut h, "https://api.github.com/search/users?per_page=3&q=${tome_core.query_text("$full in:name")}")? else { return }
+    let logins: Vec<str> = try { tome_core.read_logins(page.body)? } catch { tome_core.BadAnswer {} => [] }
+    h.found_with = "GitHub's own user search"
+    for i in 0..std.num.min(logins.len(), 3) {
+        let .Some(name) = account_name(mut h, logins[i])? else { continue }
+        if tome_core.account_fits(name, h.who.view_of()) { account_projects(mut h, logins[i])? }
+        if h.places.len() > 0 { return }
+    }
+}
+
+priv fn copy_repo(r: tome_core.Repo) -> tome_core.Repo {
+    tome_core.Repo {
+        full_name: r.full_name.clone(), login: r.login.clone(), organisation: r.organisation, description: r.description.clone(),
+        homepage: r.homepage.clone(), branch: r.branch.clone(), fork: r.fork,
+    }
+}
+
+priv fn same_names(a: Place, b: Place) -> bool {
+    if a.chapters.len() != b.chapters.len() { return false }
+    for i in 0..a.chapters.len() {
+        if tome_core.key(a.chapters[i].name) != tome_core.key(b.chapters[i].name) { return false }
+    }
+    true
+}
+
+/// The place to show, or `.None` when two places fit and their lists differ. A higher edition
+/// wins. There are 3 places at most.
+priv fn pick(places: [Place]) -> Option<u64> {
+    let top: u64 = 0
+    for p in places { top = std.num.max(top, p.edition) }
+    let best: u64 = places.len()
+    for i in 0..places.len() {
+        if places[i].edition != top { continue }
+        if best == places.len() { best = i }
+        else if !same_names(places[best], places[i]) { return .None }
+    }
+    if top == 0 {
+        for i in 0..places.len() { if !same_names(places[best], places[i]) { return .None } }
+    }
+    .Some(best)
+}
+
+@derive(std.Json)
+struct WebList {
+    pub v: u64
+    pub found: bool
+    pub title: str
+    pub writer: str
+    pub edition: u64
+    pub read_as: str
+    pub found_with: str
+    pub for_ai: bool
+    pub requests: u64
+    @std.Json(rename: "from")
+    pub came_from: ReadFrom
+    pub title_sign: str
+    pub surname_sign: str
+    pub writer_proof: str
+    pub lines: Vec<ReadName>
+}
+
+@derive(std.Json)
+struct WebNone {
+    pub v: u64
+    pub found: bool
+    pub why: str
+    pub looked: Vec<str>
+    pub requests: u64
+}
+
+priv fn web_none(h: Hunt, why: str, catalogue: str, json: bool, mut out: std.bytes.Bytes) -> u8 {
+    let used = tome_net.REQUESTS_MOST - h.left
+    if json {
+        say(mut out, std.json.encode(WebNone { v: 1, found: false, why: why.clone(), looked: h.looked.clone(), requests: used }))
+        return NOT_FOUND
+    }
+    say(mut out, "Not found.")
+    say(mut out, "")
+    say(mut out, "Looked at:")
+    say(mut out, "  Open Library file   $catalogue")
+    say(mut out, "  GitHub's own search")
+    for l in h.looked { say(mut out, "  $l") }
+    if h.places.len() > 0 { for p in h.places { say(mut out, "  ${p.address}") } }
+    say(mut out, "")
+    say(mut out, "$why.")
+    say(mut out, "This does not mean that the book has no chapters.")
+    say(mut out, "If you know a page with the list: tomeseek read <address>")
+    NOT_FOUND
+}
+
+priv fn web_list(h: Hunt, at: u64, writer: str, typed_edition: u64, json: bool, mut out: std.bytes.Bytes) -> u8 {
+    let p = h.places[at]
+    let used = tome_net.REQUESTS_MOST - h.left
+    let seconds = p.at_ms / 1000
+    let title = tome_core.clean(h.title)
+    if json {
+        let names: Vec<ReadName> = []
+        for x in p.chapters { names.push(ReadName { n: x.n, label: x.label.clone(), name: x.name.clone(), line: x.line }) }
+        let host = p.address.split("/")
+        say(mut out, std.json.encode(WebList {
+            v: 1, found: true, title, writer: tome_core.clean(writer), edition: p.edition, read_as: p.read_as.clone(), found_with: p.found_with.clone(),
+            for_ai: p.for_ai, requests: used, came_from: ReadFrom { source: host[2].clone(), address: p.address.clone(), how: "opened", seen_on: tome_core.iso_day(seconds), origin: "" },
+            title_sign: p.title_sign.clone(), surname_sign: p.surname_sign.clone(), writer_proof: p.writer_proof.clone(), lines: names,
+        }))
+        return 0
+    }
+    say(mut out, title)
+    say(mut out, "")
+    let next: u64 = 1
+    let numbered = true
+    let in_order = true
+    for x in p.chapters {
+        if x.n == 0 {
+            numbered = false
+            say(mut out, "       ${x.name}  (line ${x.line})")
+            continue
+        }
+        if x.n != next { in_order = false }
+        next = x.n + 1
+        let pad: str = if x.n < 10 { "  " } else if x.n < 100 { " " } else { "" }
+        say(mut out, "  $pad${x.n}  ${x.name}  (line ${x.line})")
+    }
+    say(mut out, "")
+    let count = p.chapters.len()
+    if !numbered { say(mut out, "$count names. The page does not number them.") }
+    else if in_order { say(mut out, "$count names, numbered 1 to $count with no gap.") }
+    else { say(mut out, "$count names. The numbers do not go from 1 with no gap.") }
+    say(mut out, "Read as: ${p.read_as}.")
+    say(mut out, "From:  ${p.address}")
+    say(mut out, "Seen:  page opened on ${tome_core.day(seconds)} (UTC). Each name stands on the line shown.")
+    say(mut out, "Book:  the title is in ${p.title_sign}; the surname is in ${p.surname_sign}.")
+    say(mut out, "Writer: ${p.writer_proof}")
+    say(mut out, "Found: with ${p.found_with}.")
+    if !p.for_ai { say(mut out, "Note:  OpenStax does not permit the use of this book in AI without its permission.") }
+    if typed_edition > 0 && p.edition != typed_edition {
+        let says: str = if p.edition > 0 { "The page says edition ${p.edition}." } else { "The page does not say which edition." }
+        say(mut out, "Note:  You asked for edition $typed_edition. $says")
+    } else if p.edition == 0 {
+        say(mut out, "Note:  the page does not say which edition.")
+    }
+    for i in 0..h.places.len() {
+        if i == at || h.places[i].edition == p.edition || h.places[i].edition == 0 { continue }
+        say(mut out, "Note:  edition ${h.places[i].edition} is at ${h.places[i].address}. This list is not from it.")
+    }
+    0
+}
+
+/// `tomeseek chapters`: the catalogue first. Only when it has no list, and a writer is typed,
+/// the web search runs. `--offline` sends nothing. `test_port` is 0 except in the test build.
+pub fn chapters_command(args: [str], home: str, test_port: u64, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } {
+    let first = std.bytes.Bytes.new()
+    let code = run(args, home, mut first)
+    let asked: Option<Args> = if args.len() > 0 && args[0] == "chapters" { read_args(args) } else { .None }
+    let .Some(a) = asked else { out.push_bytes(first.view_of()); return code }
+    if code != NOT_FOUND || a.has_isbn || a.free.len() != 1 { out.push_bytes(first.view_of()); return code }
+    let who = tome_core.persons(tome_core.clean(a.by))
+    if a.offline || who.len() == 0 {
+        out.push_bytes(first.view_of())
+        if !a.json {
+            if who.len() == 0 { say(mut out, "Add the writer with --by \"<writer>\", and the tool also looks for the writer's page.") }
+            else { say(mut out, "With --offline, no page on the web was searched.") }
+        }
+        return code
+    }
+    let said: str = first.to_str() ?? ""
+    let catalogue: str = if said.contains("not-a-list") || said.contains("refuses") { "a list that the tool refuses" } else { "no list for this title and writer" }
+    let typed = tome_core.read_title(tome_core.clean(a.free[0]))
+    let h = Hunt { home: home.clone(), test_port, title: typed.title.clone(), who, left: tome_net.REQUESTS_MOST, examined: Set.new<str>(), names: Map.new<str, str>() }
+    try {
+        hunt(mut h)?
+        if h.places.len() == 0 { openstax(mut h)? }
+    } catch {
+        _ => {
+            say(mut out, "The file pages.db in the data folder cannot be used. It is possible that the disk is full. You can remove the file.")
+            return CANNOT
+        },
+    }
+    if h.places.len() == 0 {
+        return web_none(h, "No page passed the rules of the writer's own page", catalogue, a.json, mut out)
+    }
+    let .Some(at) = pick(h.places.view_of()) else {
+        return web_none(h, "Two places fit and their lists differ, thus none is shown", catalogue, a.json, mut out)
+    }
+    web_list(h, at, a.by, typed.edition, a.json, mut out)
+}
+
+/// The ownership rule on one named project, for the test build: the same questions as in a
+/// search, with the real description and owner of the project.
+pub fn check_project(home: str, full: str, title: str, writer: str, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } {
+    let h = Hunt { home: home.clone(), test_port: 0, title: title.clone(), who: tome_core.persons(writer), left: tome_net.REQUESTS_MOST, examined: Set.new<str>(), names: Map.new<str, str>() }
+    try {
+        let repos: Vec<tome_core.Repo> = []
+        if fetch(mut h, "https://api.github.com/repos/$full")? is .Some(page) {
+            repos = try { tome_core.read_repos("[${page.body}]")? } catch { tome_core.BadAnswer {} => [] }
+        }
+        if repos.len() == 0 || h.who.len() == 0 {
+            say(mut out, "NOT CHECKED $full")
+            for l in h.looked { say(mut out, "  $l") }
+            return CANNOT
+        }
+        examine(mut h, copy_repo(repos[0]))?
+    } catch { _ => return CANNOT }
+    let verdict: str = if h.places.len() > 0 { "ACCEPTED" } else { "REFUSED" }
+    say(mut out, "$verdict $full (${tome_net.REQUESTS_MOST - h.left} requests)")
+    for l in h.looked { say(mut out, "  $l") }
+    for p in h.places { say(mut out, "  ${p.address}: ${p.chapters.len()} names") }
+    0
+}

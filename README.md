@@ -7,7 +7,7 @@ Give it the title of a book, and it gives you the names of the chapters. If it d
 
 ![A terminal. tomeseek shows the chapters of The Hungry Brain and of Nonviolent Communication, then says Not found for Designing Data-Intensive Applications.](docs/demo.gif)
 
-- `chapters` works offline, from one file on your computer. No server, no API key, no AI inside.
+- `chapters` answers from one file on your computer when that file has the list. When it does not, and you typed `--by`, **the title and the writer go to GitHub** to look for the writer's own page. Add `--offline` and nothing is sent. No server of ours, no API key, no AI inside.
 - `read` opens one page that you name and prints the numbered chapter names on it, each with its line.
 - All names come from [Open Library](https://openlibrary.org), a free library catalogue. Each answer links to its record.
 - Refuses lists that are not chapters, such as volumes of a set, page numbers or names of writers. It doesn't catch all of them yet.
@@ -49,7 +49,7 @@ After an update of tomeseek, load the pack again. A catalogue from an earlier ve
 
 | Command | What it does |
 |---|---|
-| `tomeseek chapters "<title>" [--by "<writer>"]` | Shows the chapter names of one book. |
+| `tomeseek chapters "<title>" [--by "<writer>"] [--offline]` | Shows the chapter names of one book, from the catalogue or from the writer's page. |
 | `tomeseek chapters --isbn <number>` | Shows the list of one edition, by ISBN-10 or ISBN-13. |
 | `tomeseek read <address> [--title "<title>"] [--by "<writer>"] [--isbn <number>] [--offline]` | Opens one page and prints its list of chapters. |
 | `tomeseek load <pack>` | Makes the catalogue file from a pack, and prints the counts. |
@@ -65,7 +65,11 @@ Add `--json` to `chapters` or `read` to print the answer as JSON for a program.
 ./tomeseek read https://raw.githubusercontent.com/chiphuyen/dmls-book/main/summary.md --title "Designing Machine Learning Systems" --by "Chip Huyen"
 ```
 
-It reads Markdown and Jupyter notebooks, not HTML. It prints each name with its line, the address, the day, and which of title, surname and ISBN stand on the page. It asks `robots.txt` first and waits between requests. It needs `curl` at `/usr/bin/curl`. `--offline` shows only what is saved. It does not find the page from a title. The rules are in [docs/rules.md](docs/rules.md).
+It reads Markdown and Jupyter notebooks, not HTML. It prints each name with its line, the address, the day, and which of title, surname and ISBN stand on the page. It asks `robots.txt` first and waits between requests. It needs `curl` at `/usr/bin/curl`. `--offline` shows only what is saved. The rules are in [docs/rules.md](docs/rules.md).
+
+## When the catalogue has no list
+
+`tomeseek chapters "<title>" --by "<writer>"` then asks GitHub's own search, and shows a list only from a page that is the writer's own: the account has the writer's name, or an organisation says that it is the official source and names the writer. Translations, notes and summaries are refused. When in doubt, the answer is "Not found". It also asks the site map of OpenStax for its own books. The answer says where the list was found. At most 20 requests, and GitHub permits 60 an hour without a key. The rules are in [docs/rules.md](docs/rules.md).
 
 ## Use it from another program
 
@@ -88,6 +92,7 @@ It reads Markdown and Jupyter notebooks, not HTML. It prints each name with its 
 - Some lists are wrong. In the check of version 0.2.0, 9 of 200 random lists were not the real contents of the book.
 - A list can be from another edition than yours. The note under the list says which editions the catalogue knows.
 - Names are copied as they stand in the record, with their typing mistakes.
+- The search finds few books. It needs a page that carries the list as numbered lines.
 - `read` takes an address, not a title. It can read any numbered list of five or more lines as a list of chapters, so check the signs.
 
 Before it prints a list, the tool checks that each name stands in the saved record. This proves that the names come from the record, not that the record matches the printed book. See [docs/rules.md](docs/rules.md).

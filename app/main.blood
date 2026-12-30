@@ -12,7 +12,7 @@ pub fn main() -> u8 {
         let out = std.bytes.Bytes.new()
         let args = std.os.args()
         let code: u8 = if args.len() > 0 && args[0] == "read" { read_command(args.view_of()[1..args.len()], data_home(), 0, mut out) }
-            else { run(args.view_of(), data_home(), mut out) }
+            else { chapters_command(args.view_of(), data_home(), 0, mut out) }
         try { std.sys.Stdio.write_out(out.view_of())? } catch { std.sys.IoError { .. } => () }
         code
     }
