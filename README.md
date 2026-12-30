@@ -7,7 +7,7 @@ Give it the title of a book, and it gives you the names of the chapters. If it d
 
 ![A terminal. tomeseek shows the chapters of The Hungry Brain and of Nonviolent Communication, then says Not found for Designing Data-Intensive Applications.](docs/demo.gif)
 
-- `chapters` answers from one file on your computer when that file has the list. When it does not, and you typed `--by`, **the title and the writer go to GitHub** to look for the writer's own page. Add `--offline` and nothing is sent. No server of ours, no API key, no AI inside.
+- `chapters` answers from one file on your computer when that file has the list under your title. When it does not, and you typed `--by`, **the title and the writer go to GitHub** to look for the writer's own page. Add `--offline` and nothing is sent. No server of ours, no API key, no AI inside.
 - `read` opens one page that you name and prints the numbered chapter names on it, each with its line.
 - All names come from [Open Library](https://openlibrary.org), a free library catalogue. Each answer links to its record.
 - Refuses lists that are not chapters, such as volumes of a set, page numbers or names of writers. It doesn't catch all of them yet.
@@ -69,7 +69,7 @@ It reads Markdown and Jupyter notebooks, not HTML. It prints each name with its 
 
 ## When the catalogue has no list
 
-`tomeseek chapters "<title>" --by "<writer>"` then asks GitHub's own search, and shows a list only from a page that is the writer's own: the account has the writer's name, or an organisation says that it is the official source and names the writer. Translations, notes and summaries are refused. When in doubt, the answer is "Not found". It also asks the site map of OpenStax for its own books. The answer says where the list was found. At most 20 requests, and GitHub permits 60 an hour without a key. The rules are in [docs/rules.md](docs/rules.md).
+When the catalogue has no list, or only a list under another title, `tomeseek chapters "<title>" --by "<writer>"` asks GitHub's own search, and shows a list only from a page that is the writer's own: the account has the writer's name, or an organisation says that it is the official source and names the writer. Translations, notes and summaries are refused. When in doubt, the answer is "Not found". It also asks the site map of OpenStax for its own books. The answer says where the list was found. At most 20 requests, and GitHub permits 60 an hour without a key. The rules are in [docs/rules.md](docs/rules.md).
 
 ## Use it from another program
 

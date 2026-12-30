@@ -150,7 +150,8 @@ Records are one book when they share a work, or when they share a surname and th
 
 - Markdown: each line. A notebook: the lines of its text cells. Code blocks do not count. HTML is not read in this version.
 - A numbered line is "Chapter 3: Name" (also "Ch 3", "Ch. 3"), or "3. Name", as plain text, in a list, a heading or the first cell of a table row.
-- A list starts at 1 and goes up, with steps of 3 at most. It has 5 lines or more. In a plain numbered list, a new heading ends the list.
+- A list starts at 1 and goes up, with steps of 3 at most. It has 5 lines or more. In a plain numbered list, a new heading ends the list unless the next number follows.
+- A list whose numbers go on further down the page is only a part. A list under a numbered heading, or beside another list, each under its own heading, holds sections.
 - "Chapter" lines count before plain numbered lists, then the longer list, then the first one. Lists are never mixed.
 - The list must pass the list rule of the catalogue.
 - A name is a cut of its line. The tool examines that before it prints.
@@ -162,7 +163,7 @@ With `--title`, `--by` and `--isbn` the answer says on which line the page has e
 
 ## The search for the writer's page
 
-It runs only when the catalogue has no list, a title and a writer are typed, and `--offline` is not given. The code is in `core/owner.blood`, `core/finder.blood`, `core/html.blood`, `core/openstax.blood` and `app/find.blood`.
+It runs when a title and a writer are typed, `--offline` is not given, and the catalogue has no list, or only a list whose title or subtitle differs from yours. In the second case the catalogue's list is shown when the search gives none. The code is in `core/owner.blood`, `core/finder.blood`, `core/html.blood`, `core/openstax.blood` and `app/find.blood`.
 
 1. Two questions to GitHub's project search: the title and the surname in name, description and README, then the title alone, most stars first. Copies are removed. 6 projects at most are read.
 2. A project counts only when all these hold:
@@ -170,7 +171,8 @@ It runs only when the catalogue has no list, a title and a writer are typed, and
    - The account has the writer's surname and first name or initial in its public name. Or it is an organisation whose README says that it is the source or the official code, and it or its title page names the writer.
    - Nothing says that it is somebody else's work: unofficial, a translation, notes or a summary of the book, "all credit to". For an organisation also these words in the name or description.
 3. Files, in this order: `SUMMARY.md`, `summary.md`, `ToC.md`, a file with "contents" in its name, `README.md`, `index.ipynb`. Then the home page that the project names, and one contents page that it links, when it names title and surname.
-4. A list is refused when its lines only point to chapters ("References for Chapter 3"), when it is in another script than the title, or when a plain numbered list has no heading that says contents or chapters.
+4. A list under a numbered heading, or one of several lists that each start at 1 under its own heading, holds sections and is never the list of chapters. An HTML list is numbered by its places only when it is an `ol`. Numbered headings from 1 with no gap can be the list. A list whose numbers go on further down the page is only a part, and gives no answer.
+4a. A list is refused when its lines only point to chapters ("References for Chapter 3"), when it is in another script than the title, or when a plain numbered list has no heading that says contents or chapters.
 5. If no project has a list, the writer's account is found with the user search, and its projects whose name or description have words of the title are read.
 6. Two places with different lists give no list. A higher edition wins, and the answer names the other one.
 7. 20 requests at most for each command, 10 searches a minute for all commands together. When GitHub says that the hour's limit is used, the tool waits for its time.

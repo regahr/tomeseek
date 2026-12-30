@@ -182,7 +182,7 @@ priv fn files_of(mut h: Hunt, repo: tome_core.Repo, readme_name: str, readme: st
         if !all_stand(list.chapters.view_of(), lines.view_of()) { note(mut h, "${repo.full_name}: a name of $file does not stand on one line"); continue }
         if tome_core.foreign_script(list.chapters.view_of(), h.title) { note(mut h, "${repo.full_name}: the list of $file is in another script"); return }
         if tome_core.names_only_point(list.chapters.view_of()) { last = "$file: its lines point to chapters and do not name them"; continue }
-        if list.read_as == "a numbered list" && !file.contains("ontents") && !file.contains("oC") && !file.contains("toc") && !file.contains("UMMARY") && !file.contains("ummary") &&
+        if (list.read_as == "a numbered list" || list.read_as == "numbered headings") && !file.contains("ontents") && !file.contains("oC") && !file.contains("toc") && !file.contains("UMMARY") && !file.contains("ummary") &&
             !tome_core.under_contents_heading(lines.view_of(), list.chapters[0].line) {
             last = "$file: its numbered list does not stand under a heading such as Contents or Chapters"
             continue
@@ -492,23 +492,39 @@ priv fn web_list(h: Hunt, at: u64, writer: str, typed_edition: u64, json: bool, 
     0
 }
 
-/// `tomeseek chapters`: the catalogue first. Only when it has no list, and a writer is typed,
-/// the web search runs. `--offline` sends nothing. `test_port` is 0 except in the test build.
+/// The title of the catalogue's record when it is not the typed one: a near title or another
+/// subtitle. "" for the same title, and when there is no list.
+priv fn other_title(home: str, title: str, writer: str) -> str needs { std.sys.Fs } {
+    let answer: tome_store.Answer = try { tome_store.by_title(home, tome_core.Ask { title: title.clone(), writer: writer.clone() })? } catch { _ => return "" }
+    if answer is .List(f) {
+        if f.near || f.other_subtitle {
+            return if f.subtitle.len() > 0 { "${f.title}: ${f.subtitle}" } else { f.title.clone() }
+        }
+    }
+    ""
+}
+
+/// `tomeseek chapters`: the catalogue first. The web search runs when a writer is typed and the
+/// catalogue has no list, or only a list under another title. When the search gives no list, the
+/// catalogue's answer stands. `--offline` sends nothing. `test_port` is 0 except in the test
+/// build.
 pub fn chapters_command(args: [str], home: str, test_port: u64, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } {
     let first = std.bytes.Bytes.new()
     let code = run(args, home, mut first)
     let asked: Option<Args> = if args.len() > 0 && args[0] == "chapters" { read_args(args) } else { .None }
     let .Some(a) = asked else { out.push_bytes(first.view_of()); return code }
-    if code != NOT_FOUND || a.has_isbn || a.free.len() != 1 { out.push_bytes(first.view_of()); return code }
+    if (code != NOT_FOUND && code != 0) || a.has_isbn || a.free.len() != 1 { out.push_bytes(first.view_of()); return code }
     let who = tome_core.persons(tome_core.clean(a.by))
     if a.offline || who.len() == 0 {
         out.push_bytes(first.view_of())
-        if !a.json {
+        if !a.json && code == NOT_FOUND {
             if who.len() == 0 { say(mut out, "Add the writer with --by \"<writer>\", and the tool also looks for the writer's page.") }
             else { say(mut out, "With --offline, no page on the web was searched.") }
         }
         return code
     }
+    let record = if code == 0 { other_title(home, tome_core.clean(a.free[0]), tome_core.clean(a.by)) } else { "" }
+    if code == 0 && record.len() == 0 { out.push_bytes(first.view_of()); return code }
     let said: str = first.to_str() ?? ""
     let catalogue: str = if said.contains("not-a-list") || said.contains("refuses") { "a list that the tool refuses" } else { "no list for this title and writer" }
     let typed = tome_core.read_title(tome_core.clean(a.free[0]))
@@ -518,17 +534,20 @@ pub fn chapters_command(args: [str], home: str, test_port: u64, mut out: std.byt
         if h.places.len() == 0 { openstax(mut h)? }
     } catch {
         _ => {
+            if code == 0 { out.push_bytes(first.view_of()); return code }
             say(mut out, "The file pages.db in the data folder cannot be used. It is possible that the disk is full. You can remove the file.")
             return CANNOT
         },
     }
-    if h.places.len() == 0 {
-        return web_none(h, "No page passed the rules of the writer's own page", catalogue, a.json, mut out)
-    }
-    let .Some(at) = pick(h.places.view_of()) else {
+    let chosen: Option<u64> = if h.places.len() > 0 { pick(h.places.view_of()) } else { .None }
+    let .Some(at) = chosen else {
+        if code == 0 { out.push_bytes(first.view_of()); return code }
+        if h.places.len() == 0 { return web_none(h, "No page passed the rules of the writer's own page", catalogue, a.json, mut out) }
         return web_none(h, "Two places fit and their lists differ, thus none is shown", catalogue, a.json, mut out)
     }
-    web_list(h, at, a.by, typed.edition, a.json, mut out)
+    let shown = web_list(h, at, a.by, typed.edition, a.json, mut out)
+    if record.len() > 0 && !a.json { say(mut out, "Note:  the catalogue has a list under another title, \"${tome_core.clean(record)}\". This list is from the writer's page.") }
+    shown
 }
 
 /// The ownership rule on one named project, for the test build: the same questions as in a

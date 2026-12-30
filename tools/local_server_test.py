@@ -224,6 +224,21 @@ def web_search_tests(shipped, run, reset):
     code, out = ask(home)
     check("web: the list on the writer's site", code == 0 and "Small Seeds" in out and "contents.html" in out, out + str([e["path"][:60] for e in LOG]))
 
+    # The catalogue has only a record with another title: the writer's page is searched too.
+    record.update({"title": "Deep Gardens: Ponds and Pots", "writer": "Ann Strider"})
+    near = github([project("ann/gardens")], {"ann": "Ann Strider"},
+                  {"ann/gardens": {"README.md": readme("# Deep Gardens: Ponds and Stone Pots\n\nby Ann Strider\n")}})
+    home = loaded(near)
+    code, out = ask(home, title="Deep Gardens: Ponds and Stone Pots")
+    check("web: another title in the catalogue, the writer's page wins", code == 0 and "raw.githubusercontent.com" in out, out)
+    home = loaded(github([], {"ann": "Ann Strider"}, {}))
+    code, out = ask(home, title="Deep Gardens: Ponds and Stone Pots")
+    check("web: another title in the catalogue, no page: the catalogue answers", code == 0 and "record OL1M" in out and LOG, out)
+    home = loaded(near)
+    code, out = ask(home, "--offline", title="Deep Gardens: Ponds and Stone Pots")
+    check("web: another title, --offline sends nothing", code == 0 and "record OL1M" in out and not LOG, out)
+    record.update({"title": "Another book", "writer": "Bob Moss"})
+
     # A book of OpenStax.
     tree = {"title": BOOK, "contents": [{"title": f"{i} {n}", "toc_type": "chapter"} for i, n in enumerate(NAMES, 1)]}
     stax = (f"<meta name=\"citation_book_title\" content=\"{BOOK}\"><meta name=\"citation_author\" content=\"Ann Strider\">\n"
