@@ -2,7 +2,7 @@
 
 Each work session that changes the tool gets its own version, its own tag and its own entry here. Before 1.0, any version can break things.
 
-## Unreleased
+## 0.4.0 (2026-12-31)
 
 Fewer odd chapter lists. Load the pack again after this update.
 
@@ -10,6 +10,7 @@ Fewer odd chapter lists. Load the pack again after this update.
 - A songbook with song names in place of chapters is refused.
 - More lines count as volume lines: reels, discs, tapes, and Korean and Chinese volume numbers.
 - A catalogue code such as "880-04" and a line that says only "vol. I" are not shown.
+- Quality check, stricter than before: names of people alone, volumes, songs, maps and torn lines now count as errors. The lists were drawn from those with 5 to 60 chapters. Before this version 26 of 200 random lists were wrong. Now 10 of 200 other lists are wrong, and 3 more are doubtful.
 
 ## 0.3.0 (2026-12-30)
 

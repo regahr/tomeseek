@@ -15,7 +15,7 @@ Give it the title of a book, and it gives you the names of the chapters. If it d
 - Says so when the list is from an older edition and the catalogue knows a newer one.
 - Prints JSON for one book, or exports all books to one SQLite file.
 
-Status: pre-alpha, version 0.2.0. Any version can break things, see the [changelog](CHANGELOG.md). It is written in [Blood](https://github.com/anomalyco/blood), which is pre-alpha too.
+Status: pre-alpha, version 0.4.0. Any version can break things, see the [changelog](CHANGELOG.md). It is written in [Blood](https://github.com/anomalyco/blood), which is pre-alpha too.
 
 ## Quick start
 
@@ -89,7 +89,7 @@ When the catalogue has no list, or only a list under another title, `tomeseek ch
 ## Limits
 
 - Most books give "Not found", because the catalogue has no chapters for them.
-- Some lists are wrong. In the check of version 0.2.0, 9 of 200 random lists were not the real contents of the book.
+- Some lists are wrong. In the check of version 0.4.0, 10 of 200 random lists were not the real contents of the book, and 3 more were doubtful.
 - A list can be from another edition than yours. The note under the list says which editions the catalogue knows.
 - Names are copied as they stand in the record, with their typing mistakes.
 - The search finds few books. It needs a page that carries the list as numbered lines.

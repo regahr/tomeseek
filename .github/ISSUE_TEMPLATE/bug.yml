@@ -13,6 +13,6 @@ body:
     id: system
     attributes:
       label: Your system and the tomeseek version
-      placeholder: macOS 26.2 on Apple silicon, tomeseek 0.3.0
+      placeholder: macOS 26.2 on Apple silicon, tomeseek 0.4.0
     validations:
       required: true
