@@ -138,7 +138,7 @@ priv fn store_record(mut db: bsqlite.Database, mut doc: bsqlite.Statement, mut i
     for n in rec.isbn {
         if tome_core.isbn13(n) is .Some(v) { if seen.insert(v.clone()) { numbers.push(v.clone()) } }
     }
-    let judged = tome_core.judge(rec.toc, rec.pages, writer)
+    let judged = tome_core.judge_book("$title $subtitle", rec.toc, rec.pages, writer)
     if judged.why.len() > 0 {
         report.refused += 1
         count_reason(mut report, judged.why)

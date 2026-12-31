@@ -337,3 +337,72 @@ test "volumes: a label of a part and a chapter is not a range of volumes" {
     assert judge(v, 0, "").why == ""
     assert verdict(["2-1. The north", "2-2. The south", "3-1. The east", "3-2. The west", "3-3. The sea"]) == ""
 }
+
+fn lines_of(j: Judged) -> str {
+    let out: Vec<str> = []
+    for i in 0..j.lines.len() {
+        let b: [u8] = j.marks
+        if b[i] == 'c' { out.push(j.lines[i].clone()) }
+    }
+    std.text.join(out, "|")
+}
+
+test "names: writers on their own lines between the titles are taken out" {
+    let j = judge(plain(["The long road", "Ana B. Vell", "Salt of the hills", "Bo C. Reed", "A quiet mill", "Cy Moss", "The last well", "Di D. Holt", "Night at the gate", "Ed Lane"]), 0, "")
+    assert j.why == ""
+    assert lines_of(j) == "The long road|Salt of the hills|A quiet mill|The last well|Night at the gate"
+    assert j.lines.len() == 10
+}
+
+test "names: lines that say by and a name are taken out" {
+    let j = judge(plain(["The long road", "by Ana Vell", "Salt of the hills", "by Bo Reed", "A quiet mill", "by Cy Moss", "The last well", "The gate"]), 0, "")
+    assert j.why == ""
+    assert lines_of(j) == "The long road|Salt of the hills|A quiet mill|The last well|The gate"
+}
+
+test "names: a heading of capital words after a name stays" {
+    let j = judge(plain(["The long road", "Ana B. Vell", "Multiple Middle Ages", "Salt of the hills", "Bo C. Reed", "A quiet mill", "Cy D. Moss", "The last well", "Di E. Holt", "Night at the gate"]), 0, "")
+    assert j.why == ""
+    assert lines_of(j) == "The long road|Multiple Middle Ages|Salt of the hills|A quiet mill|The last well|Night at the gate"
+}
+
+test "names: an unsure mix of names and titles is refused" {
+    assert verdict(["The long road", "Salt", "Ana Vell", "A quiet mill", "Bo Reed", "The last well", "Night falls", "Cy Moss", "The gate", "The end of things", "Di Holt", "Dawn"]) == "writers' names between the chapters"
+}
+
+test "names: a book about persons keeps their names" {
+    assert verdict(["The early years", "Abraham Lincoln", "George Washington", "John Adams", "Thomas Jefferson", "James Madison", "What they left"]) == ""
+    let j = judge(plain(["The modern novel", "Lincoln", "Virginia Woolf", "The war and after", "The last word", "The reader"]), 0, "")
+    assert j.why == ""
+    assert lines_of(j) == "The modern novel|Lincoln|Virginia Woolf|The war and after|The last word|The reader"
+}
+
+test "names: headings with capital title words are no names" {
+    assert verdict(["Salt", "How Rivers Run", "Dawn", "In New Lands", "Noon", "Part Two Ahead", "Dusk", "What Comes Next", "Night", "With Open Hands"]) == ""
+}
+
+test "names: a catalogue code or a bare volume line is not shown" {
+    let j = judge(plain(["880-04", "The ferry", "The mill", "vol. I", "The well", "The road", "The gate"]), 0, "")
+    assert j.why == ""
+    assert lines_of(j) == "The ferry|The mill|The well|The road|The gate"
+}
+
+test "volumes: kwon, juan, satsu, hen and discs are volumes" {
+    assert verdict(["che 1-kwŏn. Poems", "che 2-kwŏn. Tales", "che 3-kwŏn. Plays", "che 4-jip. Notes", "che 5-kwŏn. Index of it"]) == "volume numbers in place of chapters"
+    assert verdict(["di 1 juan. Shi", "di 2 juan. Wen", "di 3 ce. Ji", "di 4 juan. Zhu", "di 5 juan. Lu"]) == "volume numbers in place of chapters"
+    assert verdict(["satsu 1. Maps", "satsu 2. Rolls", "dai 3-hen. Songs", "dai 4-hen. Tales", "satsu 5. Notes"]) == "volume numbers in place of chapters"
+    assert verdict(["Disc 1. Morning", "Disc 2. Noon", "CD 3. Night", "Reel 4. Dawn", "Cassette 5. Dusk"]) == "volume numbers in place of chapters"
+    assert verdict(["The reel and the rod", "Disc brakes", "Tape and glue", "The di of it", "Che in the hills"]) == ""
+}
+
+test "songbook: a songbook with tune names is refused, a book about songs stays" {
+    let tunes = plain(["Red river", "Down by the mill", "Old grey mare", "My own road", "The ferry boat", "Sweet Ann"])
+    assert judge_book("The river songbook", tunes, 0, "").why == "a songbook: song names in place of chapters"
+    assert judge_book("The camp songster", tunes, 0, "").why != ""
+    assert judge_book("Teaching with the song book : a guide", tunes, 0, "").why == ""
+    assert judge_book("Songs of the river", tunes, 0, "").why == ""
+    assert judge_book("The river songbook", plain(["History of the songs", "Red river", "Old mill", "The ferry", "Sweet Ann"]), 0, "").why == ""
+    let numbered: Vec<Entry> = []
+    for n in ["1", "2", "3", "4", "5"] { numbered.push(ent(n, "How a class can sing part $n together")) }
+    assert judge_book("The river songbook", numbered, 0, "").why == ""
+}

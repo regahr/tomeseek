@@ -156,7 +156,8 @@ priv fn has_word(s: str) -> bool {
 priv fn volume_word(w: str) -> bool {
     w == "v" || w == "vol" || w == "volume" || w == "bd" || w == "band" || w == "t" || w == "tome" || w == "pt" ||
         w == "kn" || w == "teil" || w == "tomo" || w == "cz" || w == "deel" || w == "del" ||
-        w == "semester" || w == "semestr" || w == "ḥeleḳ" || w == "helek"
+        w == "semester" || w == "semestr" || w == "ḥeleḳ" || w == "helek" ||
+        w == "reel" || w == "disc" || w == "tape" || w == "cassette" || w == "cd" || w == "satsu"
 }
 
 /// "[2]" or "[2.]" at the start: the way a catalogue numbers the volumes of a set.
@@ -215,7 +216,13 @@ priv fn volume_line(line: str, all: [str]) -> bool {
     // These short words are only used for volumes, thus they need no number.
     if w == "bd" || w == "vol" || w == "tomo" { return true }
     // Japanese: "dai 2-satsu" and "dai 2-kan" are volumes.
-    if w == "dai" { return first + 2 < all.len() && is_digits(all[first + 1]) && (all[first + 2] == "satsu" || all[first + 2] == "kan") }
+    if w == "dai" { return first + 2 < all.len() && is_digits(all[first + 1]) && (all[first + 2] == "satsu" || all[first + 2] == "kan" || all[first + 2] == "hen") }
+    // Korean "che 1-kwŏn" or "che 1-jip", and Chinese "di 1 juan" or "di 1 ce".
+    if w == "che" || w == "di" {
+        if first + 2 >= all.len() || !is_digits(all[first + 1]) { return false }
+        let unit = all[first + 2].clone()
+        return if w == "che" { unit == "kwon" || unit == "jip" || unit == "chip" } else { unit == "juan" || unit == "ce" }
+    }
     first + 1 < all.len() && volume_word(w) && is_number(all[first + 1])
 }
 
@@ -243,10 +250,231 @@ priv fn general_word(w: str) -> bool {
     }
 }
 
+// Writers' names on their own lines between the chapters (docs/rules.md, "Names between the
+// chapters"). Each step is one pass over the lines, and each look-up is in a set.
+
+priv fn particle(w: str) -> bool {
+    match w {
+        "de" | "van" | "von" | "der" | "den" | "la" | "le" | "du" | "da" | "di" | "del" | "y" | "e" | "and" | "und" |
+        "et" | "och" | "og" | "ten" | "ter" | "bin" | "al" | "&" | "jr" | "jr." | "sr." | "dos" | "das" | "zu" | "vd" => true,
+        _ => false,
+    }
+}
+
+/// A word that stands in a title and not in the name of a person.
+priv fn title_word(w: str) -> bool {
+    match w {
+        "the" | "a" | "an" | "of" | "in" | "on" | "for" | "to" | "with" | "how" | "what" | "why" | "when" | "is" | "are" |
+        "your" | "our" | "my" | "new" | "part" | "chapter" | "introduction" | "conclusion" | "die" | "das" | "les" | "el" |
+        "los" | "il" | "und" | "appendix" | "section" | "unit" | "book" | "from" | "at" | "or" | "as" => true,
+        _ => false,
+    }
+}
+
+priv fn joining_word(w: str) -> bool { w == "and" || w == "&" || w == "und" || w == "et" || w == "y" || w == "e" }
+
+priv fn first_sign(w: str) -> u32 {
+    for c in w.chars() { return c }
+    0
+}
+
+priv fn capital(c: u32) -> bool {
+    let as_is = ""
+    as_is.push_char(std.text.Char(c))
+    let low = ""
+    low.push_char(std.text.lower_char(std.text.Char(c)))
+    as_is != low
+}
+
+priv fn lowered(w: str) -> str {
+    let out = ""
+    for c in w.chars() { out.push_char(std.text.lower_char(std.text.Char(c))) }
+    out
+}
+
+priv fn not_in_names(name: str) -> bool {
+    for c in name.chars() {
+        // Digits and : ? ! " / = ( ) [ ] and curly quotes.
+        if (c >= 48 && c <= 57) || c == 58 || c == 63 || c == 33 || c == 34 || c == 47 || c == 61 ||
+            c == 40 || c == 41 || c == 91 || c == 93 || c == 0x201C || c == 0x201D { return true }
+    }
+    name.contains("...") || name.contains(" - ")
+}
+
+/// A title with its writer after a comma: "The ferry, by Ana Vell".
+priv fn with_writer_after(name: str) -> bool {
+    name.contains(", by ") || name.contains(", von ") || name.contains(", av ") || name.contains(", par ") ||
+        name.contains(", por ") || name.contains(", di ")
+}
+
+priv fn name_without_end(name: str) -> str {
+    let t: str = name.trim().clone()
+    while t.ends_with(";") || t.ends_with(",") { t = t[0..t.len() - 1].trim().clone() }
+    t
+}
+
+/// True when the text can be the name of one person or of a few persons.
+priv fn can_be_person(name: str) -> bool {
+    if not_in_names(name) || with_writer_after(name) { return false }
+    let all = 0u64
+    let capitals = 0u64
+    // The words of one person (between commas), of one side of "and", and the sides.
+    let in_part = 0u64
+    let in_side = 0u64
+    let sides = 1u64
+    let short_side = false
+    for raw in name.split(" ") {
+        let w: str = raw.trim().clone()
+        let comma = w.ends_with(",") || w.ends_with(";")
+        while w.ends_with(",") || w.ends_with(";") { w = w[0..w.len() - 1].clone() }
+        if w.len() == 0 { continue }
+        all += 1
+        let low = lowered(w)
+        if all == 1 && (title_word(low) || joining_word(low)) { return false }
+        if joining_word(w) {
+            if in_side < 2 { short_side = true }
+            sides += 1
+            in_side = 0
+            in_part = 0
+            continue
+        }
+        in_side += 1
+        in_part += 1
+        if in_part > 5 { return false }
+        if comma { in_part = 0 }
+        if particle(w) { continue }
+        if title_word(low) || !capital(first_sign(w)) { return false }
+        capitals += 1
+    }
+    if sides > 1 && (short_side || in_side < 2) { return false }
+    all >= 2 && all <= 14 && capitals >= 2
+}
+
+/// "B." as a word, or "Jr" or "III" at the end: a sure sign of a person.
+priv fn has_initial(name: str) -> bool {
+    if name.ends_with(" Jr") || name.ends_with(" Jr.") || name.ends_with(" III") { return true }
+    for w in name.split(" ") {
+        let n = 0u64
+        let first_capital = false
+        for c in w.chars() {
+            if n == 0 { first_capital = capital(c) }
+            if n == 1 && c == 46 && first_capital { return true }
+            n += 1
+            if n > 1 { break }
+        }
+    }
+    false
+}
+
+/// "Ana Vell and Bo Reed": two names of two words or more.
+priv fn two_persons(name: str) -> bool {
+    let w = name.split(" ")
+    for i in 0..w.len() {
+        if (w[i] == "and" || w[i] == "&") && i >= 2 && i + 2 < w.len() { return true }
+    }
+    false
+}
+
+/// True for a title with a word that starts with a small letter: a sentence, not a name.
+priv fn has_small_word(name: str) -> bool {
+    for w in name.split(" ") {
+        let c = first_sign(w)
+        if c == 0 || particle(w.trim().clone()) { continue }
+        let one = ""
+        one.push_char(std.text.Char(c))
+        if std.text.is_alphabetic(std.text.Char(c)) && !capital(c) && one.len() == 1 { return true }
+    }
+    false
+}
+
+/// What the name lines of a list get: 0 they stay, 1 they are taken out, 2 the list is refused.
+priv struct Names {
+    what: u8
+    out: Vec<bool>
+}
+
+/// `chapters` holds the chapter lines in order.
+priv fn names_between(chapters: [str], writers: Set<str>) -> Names {
+    let flags: Vec<bool> = []
+    let names: Vec<str> = []
+    let by = 0u64
+    for line in chapters {
+        let c = cut(line)
+        let name = name_without_end(c.name)
+        let by_line = c.label.len() == 0 && (name.starts_with("by ") || name.starts_with("By ")) && can_be_person(name[3..name.len()].clone())
+        if by_line { by += 1 }
+        flags.push(c.label.len() == 0 && (by_line || can_be_person(name)))
+        names.push(name)
+    }
+    let n = flags.len()
+    let found = 0u64
+    let after = 0u64
+    let signs = 0u64
+    let plain = 0u64
+    let out: Vec<bool> = []
+    for i in 0..n {
+        // Only a name after a title can go. The second of two name lines stays, thus a heading
+        // that looks like a name ("Multiple Middle Ages") is not lost after a writer.
+        let follows = flags[i] && i > 0 && !flags[i - 1]
+        out.push(follows)
+        if flags[i] {
+            found += 1
+            if follows {
+                after += 1
+                if has_initial(names[i]) || two_persons(names[i]) || writers.contains(name_key(names[i])) { signs += 1 }
+            }
+        } else if has_small_word(names[i]) { plain += 1 }
+    }
+    if found < 3 || found * 3 > n * 2 || after * 10 < found * 8 || found * 4 < n { return Names { what: 0, out: [] } }
+    if by >= 1 || signs >= 2 || (found >= 5 && found * 10 >= n * 3 && after * 10 >= found * 9 && plain * 2 >= n - found) {
+        return Names { what: 1, out }
+    }
+    if found >= 4 { return Names { what: 2, out: [] } }
+    Names { what: 0, out: [] }
+}
+
+/// A code of the catalogue ("880-04") or a line that says only "vol. I": no name of a chapter.
+priv fn no_name_line(line: str) -> bool {
+    let t: [u8] = line
+    if t.len() >= 6 && t.len() <= 9 && line.starts_with("880-") && is_digits(line[4..6]) { return true }
+    let w = words(line)
+    w.len() == 2 && (w[0] == "vol" || w[0] == "volume" || w[0] == "v") && is_number(w[1])
+}
+
+/// A songbook by its title. A title about songs (a study, a history, teaching) is not one.
+priv fn songbook_title(title: str) -> bool {
+    let w = words(title)
+    let songs = false
+    for i in 0..w.len() {
+        match w[i] {
+            "songbook" | "songbooks" | "songster" | "songsters" => songs = true,
+            "study" | "history" | "guide" | "teaching" | "how" | "biography" | "story" | "research" => return false,
+            _ => (),
+        }
+        if w[i] == "song" && i + 1 < w.len() && (w[i + 1] == "book" || w[i + 1] == "books") { songs = true }
+    }
+    songs
+}
+
+/// A sign that a songbook has real chapters: a numbered line with a long name, or a line that
+/// speaks about its subject.
+priv fn real_chapter(line: str) -> bool {
+    let c = cut(line)
+    let w = words(c.name)
+    if c.label.len() > 0 && w.len() >= 4 { return true }
+    w.len() > 0 && (w[0] == "history" || w[0] == "teaching" || w[0] == "chapter" || w[0] == "origins" ||
+        (w.len() > 1 && w[0] == "the" && (w[1] == "history" || w[1] == "origins")))
+}
+
 priv fn refused(why: str) -> Judged { Judged { why: why.clone(), lines: [], marks: "" } }
 
 /// The list rule: is this a list of chapters? `pages` is 0 when not known.
 pub fn judge(entries: [Entry], pages: u64, writer: str) -> Judged {
+    judge_book("", entries, pages, writer)
+}
+
+/// The list rule with the title of the book (with its subtitle), for the rules that need it.
+pub fn judge_book(title: str, entries: [Entry], pages: u64, writer: str) -> Judged {
     if entries.len() > MOST_ENTRIES { return refused("too many chapter lines") }
     let writers = Set.new<str>()
     for w in writer.split(";") {
@@ -280,15 +508,33 @@ pub fn judge(entries: [Entry], pages: u64, writer: str) -> Judged {
     // 0 chapter, 1 part by its words, 2 front or back matter.
     let kinds: Vec<u8> = []
     let other_chapters = false
+    let real = false
     for line in lines {
         let c = cut(line)
         let k = key(c.name)
         let all = words(line)
-        let kind: u8 = if k.len() == 0 || is_matter(k) || is_matter(key(c.label)) || an_appendix(c.name) { 2 }
+        let kind: u8 = if k.len() == 0 || no_name_line(line) && !volume_word(words(line)[0]) || is_matter(k) || is_matter(key(c.label)) || an_appendix(c.name) { 2 }
             else if all.len() >= 2 && part_word(all[0]) && is_number(all[1]) { 1 }
             else { 0 }
-        if kind == 0 { other_chapters = true }
+        if kind == 0 {
+            other_chapters = true
+            if real_chapter(line) { real = true }
+        }
         kinds.push(kind)
+    }
+    if !real && songbook_title(title) { return refused("a songbook: song names in place of chapters") }
+
+    // Writers' names between the chapters are saved and not shown.
+    let chapter_lines: Vec<str> = []
+    for i in 0..lines.len() {
+        if kinds[i] == 0 && !no_name_line(lines[i]) { chapter_lines.push(lines[i].clone()) }
+    }
+    let between = names_between(chapter_lines.view_of(), writers)
+    let at = 0u64
+    for i in 0..lines.len() {
+        if kinds[i] != 0 || no_name_line(lines[i]) { continue }
+        if between.what == 1 && between.out[at] { kinds[i] = 2 }
+        at += 1
     }
 
     let marks = ""
@@ -308,6 +554,7 @@ pub fn judge(entries: [Entry], pages: u64, writer: str) -> Judged {
         printed += 1
         let all = words(lines[i])
         if volume_line(lines[i], all.view_of()) { volumes += 1 }
+        if no_name_line(lines[i]) { marks.push("x"); continue }
         if kind == 1 && other_chapters { marks.push("p"); continue }
         marks.push("c")
         chapters += 1
@@ -326,6 +573,7 @@ pub fn judge(entries: [Entry], pages: u64, writer: str) -> Judged {
     }
 
     if volumes > 0 && volumes * 2 >= printed { return refused("volume numbers in place of chapters") }
+    if between.what == 2 { return refused("writers' names between the chapters") }
     if chapters < 5 { return refused("too few chapter lines") }
     if chapters > 200 { return refused("too many chapter lines") }
     if by_writers * 2 >= chapters { return refused("writer names in place of names") }
