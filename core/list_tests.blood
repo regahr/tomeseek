@@ -370,6 +370,13 @@ test "names: an unsure mix of names and titles is refused" {
     assert verdict(["The long road", "Salt", "Ana Vell", "A quiet mill", "Bo Reed", "The last well", "Night falls", "Cy Moss", "The gate", "The end of things", "Di Holt", "Dawn"]) == "writers' names between the chapters"
 }
 
+test "names: a few capital headings or numbered tracts are not names" {
+    assert verdict(["Superman", "Green Lantern", "Flash", "Wonder Woman", "Cyborg", "Winged Wonder", "Aquaman", "Martian Manhunter", "Atom"]) == ""
+    let j = judge(plain(["On grace", "Tract II.", "Of the will", "Tract IV.", "A short word", "Tract VI.", "The last call", "Tract IX."]), 0, "")
+    assert j.why == ""
+    assert j.marks == "cccccccc"
+}
+
 test "names: a book about persons keeps their names" {
     assert verdict(["The early years", "Abraham Lincoln", "George Washington", "John Adams", "Thomas Jefferson", "James Madison", "What they left"]) == ""
     let j = judge(plain(["The modern novel", "Lincoln", "Virginia Woolf", "The war and after", "The last word", "The reader"]), 0, "")

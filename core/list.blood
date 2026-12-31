@@ -279,6 +279,8 @@ priv fn first_sign(w: str) -> u32 {
 }
 
 priv fn capital(c: u32) -> bool {
+    // Most letters are plain ASCII: no text is built for them.
+    if c < 128 { return c >= 65 && c <= 90 }
     let as_is = ""
     as_is.push_char(std.text.Char(c))
     let low = ""
@@ -328,6 +330,9 @@ priv fn can_be_person(name: str) -> bool {
         let comma = w.ends_with(",") || w.ends_with(";")
         while w.ends_with(",") || w.ends_with(";") { w = w[0..w.len() - 1].clone() }
         if w.len() == 0 { continue }
+        // "Tract II" is a heading.
+        if w == "II" || w == "II." || w == "IV" || w == "IV." || w == "VI" || w == "VI." || w == "VII" || w == "VII." ||
+            w == "VIII" || w == "VIII." || w == "IX" || w == "IX." { return false }
         all += 1
         let low = lowered(w)
         if all == 1 && (title_word(low) || joining_word(low)) { return false }
@@ -429,7 +434,9 @@ priv fn names_between(chapters: [str], writers: Set<str>) -> Names {
     if by >= 1 || signs >= 2 || (found >= 5 && found * 10 >= n * 3 && after * 10 >= found * 9 && plain * 2 >= n - found) {
         return Names { what: 1, out }
     }
-    if found >= 4 { return Names { what: 2, out: [] } }
+    // Refuse only when one line in three looks like a name and the other lines read as sentences.
+    // With less, the "names" are mostly headings of capital words.
+    if found >= 4 && found * 3 >= n && plain * 2 >= n - found { return Names { what: 2, out: [] } }
     Names { what: 0, out: [] }
 }
 
@@ -437,6 +444,8 @@ priv fn names_between(chapters: [str], writers: Set<str>) -> Names {
 priv fn no_name_line(line: str) -> bool {
     let t: [u8] = line
     if t.len() >= 6 && t.len() <= 9 && line.starts_with("880-") && is_digits(line[4..6]) { return true }
+    // Only a line that starts with "v" can be such a line, thus most lines are not cut into words.
+    if t.len() > 14 || t.len() == 0 || !(t[0] == 'v' || t[0] == 'V' || t[0] == '[') { return false }
     let w = words(line)
     w.len() == 2 && (w[0] == "vol" || w[0] == "volume" || w[0] == "v") && is_number(w[1])
 }
@@ -509,6 +518,7 @@ pub fn judge_book(title: str, entries: [Entry], pages: u64, writer: str) -> Judg
     let kinds: Vec<u8> = []
     let other_chapters = false
     let real = false
+    let songs = songbook_title(title)
     for line in lines {
         let c = cut(line)
         let k = key(c.name)
@@ -518,11 +528,11 @@ pub fn judge_book(title: str, entries: [Entry], pages: u64, writer: str) -> Judg
             else { 0 }
         if kind == 0 {
             other_chapters = true
-            if real_chapter(line) { real = true }
+            if songs && real_chapter(line) { real = true }
         }
         kinds.push(kind)
     }
-    if !real && songbook_title(title) { return refused("a songbook: song names in place of chapters") }
+    if !real && songs { return refused("a songbook: song names in place of chapters") }
 
     // Writers' names between the chapters are saved and not shown.
     let chapter_lines: Vec<str> = []
@@ -531,9 +541,10 @@ pub fn judge_book(title: str, entries: [Entry], pages: u64, writer: str) -> Judg
     }
     let between = names_between(chapter_lines.view_of(), writers)
     let at = 0u64
+    let taken = 0u64
     for i in 0..lines.len() {
         if kinds[i] != 0 || no_name_line(lines[i]) { continue }
-        if between.what == 1 && between.out[at] { kinds[i] = 2 }
+        if between.what == 1 && between.out[at] { kinds[i] = 2; taken += 1 }
         at += 1
     }
 
@@ -581,6 +592,7 @@ pub fn judge_book(title: str, entries: [Entry], pages: u64, writer: str) -> Judg
     if names.len() < 5 { return refused("fewer than 5 different names") }
     if names.len() * 2 < chapters { return refused("most names are repeats") }
     if with_words * 5 < chapters * 4 { return refused("lines without words") }
-    if pages > 90 * chapters { return refused("too many pages for each name") }
+    // The names that were taken out still count here: the pages are of the whole book.
+    if pages > 90 * (chapters + taken) { return refused("too many pages for each name") }
     Judged { why: "", lines, marks }
 }
