@@ -2,6 +2,15 @@
 
 Each work session that changes the tool gets its own version, its own tag and its own entry here. Before 1.0, any version can break things.
 
+## Unreleased
+
+Fewer odd chapter lists. Load the pack again after this update.
+
+- Writers' names that stand on their own lines between the chapters are saved and not shown. When the tool is not sure, the list is refused.
+- A songbook with song names in place of chapters is refused.
+- More lines count as volume lines: reels, discs, tapes, and Korean and Chinese volume numbers.
+- A catalogue code such as "880-04" and a line that says only "vol. I" are not shown.
+
 ## 0.3.0 (2026-12-30)
 
 - `chapters` with `--by` looks for the writer's own page when the catalogue has no list: GitHub's search, the home page of the project, and OpenStax. `--offline` turns it off. The title and writer then go to GitHub.

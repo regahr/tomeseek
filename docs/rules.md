@@ -31,7 +31,9 @@ The list rule decides if a catalogue entry is a list of chapters. The tool appli
    - `p` (part): the line starts with "Part", "Section", "Book" or "Volume", then a number. Only when the list also has chapter lines.
    - `x` (front or back matter): the line is a word such as "Preface", "Index", "Bibliography" or "Glossary", or "Appendix" with a letter or number. These lines are saved but not shown and not counted.
    - `c` (chapter): every other line.
-5. The list is accepted only when all these are true:
+5. A line that is a catalogue code ("880-04") or says only "vol. I" gets the mark `x`.
+6. Names between the chapters (below) are taken out.
+7. The list is accepted only when all these are true:
    - It has 5 to 200 chapter lines, and at least 5 different names.
    - At least 4 of every 5 chapter names have two letters in a row.
    - Fewer than half of the lines are volume lines. A volume line is one of these:
@@ -39,7 +41,9 @@ The list rule decides if a catalogue entry is a list of chapters. The tool appli
      - a range of numbers at the start, with a dot after it, where the end is higher than the start: "15-16. ...". A range of years is not one, and "1-1" is not one;
      - "Bd", "Vol" or "Tomo" (also after numbers, such as "1.-2. Bd.");
      - a word such as "Volume", "Band", "Semester", "Semestr", "Helek" or "Ḥeleḳ", and then a number;
-     - Japanese "dai 2 satsu" or "dai 2 kan";
+     - Japanese "dai 2 satsu", "dai 2 kan" or "dai 2 hen", and "satsu 2";
+     - "Reel", "Disc", "Tape", "Cassette" or "CD", and then a number;
+     - Korean "che 1 kwŏn" or "che 1 jip", and Chinese "di 1 juan" or "di 1 ce";
      - a line that starts with "d. ";
      - a year of copyright in brackets, such as "[Cop. 1883.]".
    - The pages of the book, divided by the number of chapter lines, are 90 or less. When the page count is not known, this check is skipped.
@@ -47,7 +51,21 @@ The list rule decides if a catalogue entry is a list of chapters. The tool appli
    - The volumes of collected works are refused: half or more of the lines have the form "title / name", and half or more of these titles have only general words such as "essays", "studies" or "selected works" (the list is in `core/list.blood`).
    - At least half of the chapter names are different from each other.
    Before these checks: a list is refused when half or more of its entries have a label with words and a title that is only a number (a page number).
-6. A list that is not accepted goes to the `refused` table with its reason. The load counts each reason.
+8. A list that is not accepted goes to the `refused` table with its reason. The load counts each reason.
+
+### Names between the chapters
+
+Some records put the writer of each chapter on the next line.
+
+- A line can be a name when it has no label, no number and no `: ? ! " / = ( )`, it has 2 to 14 words, each word starts with a capital letter or is a word such as "van" or "and", and it has no title word such as "The" or "Of". A line that says "by" and a name counts too.
+- The rule starts only when 3 or more lines can be names, they are a quarter to two thirds of the lines, and 8 of 10 of them follow a line that is not a name.
+- Only a name that follows a title is taken out. The second of two name lines stays.
+- The names are taken out when there is a "by" line, or two sure signs (an initial, "A B and C D", a writer of the record), or names and titles take turns through the list and the titles read as sentences. The lines are saved with the mark `x`.
+- Without such proof, the list is refused when at least 4 lines and one line in three can be names and at least half of the other lines have a word with a small letter.
+
+### Songbooks
+
+A list is refused when the title or subtitle says "songbook", "song book" or "songster", and nothing shows real chapters. A title with "study", "history", "guide", "teaching", "how", "biography", "story" or "research" is not refused. A numbered line with 4 words or more, or a line that starts with "History", "Teaching", "Chapter" or "Origins", shows real chapters.
 
 ### Refusal reasons
 
@@ -61,6 +79,8 @@ These are the reason texts that the load writes, word for word:
 | `too few chapter lines` | Fewer than 5 chapter lines. |
 | `fewer than 5 different names` | Fewer than 5 different chapter names. |
 | `lines without words` | Fewer than 4 of 5 chapter names have two letters in a row. |
+| `writers' names between the chapters` | Lines that look like names of persons stand between the titles, and the tool is not sure which lines are chapters. |
+| `a songbook: song names in place of chapters` | See "Songbooks". |
 | `writer names in place of names` | Half or more of the chapter names are the names of the record's writers. |
 | `volumes of collected works in place of chapters` | Lines of the form "title / name" whose titles say only the kind of writing, such as "Essays". |
 | `most names are repeats` | Less than half of the chapter names are different. |
