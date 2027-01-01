@@ -138,11 +138,21 @@ priv fn an_appendix(name: str) -> bool {
     w[1].len() == 1 || is_number(w[1]) || (t.len() <= 3 && t[1] >= '0' && t[1] <= '9')
 }
 
+/// "Capítulo", "Module" and the like: the word for a chapter in some other languages.
+priv fn heading_word(w: str) -> bool {
+    match w {
+        "capitulo" | "chapitre" | "capitolo" | "kapitel" | "hoofdstuk" | "rozdzial" | "cap" | "module" => true,
+        _ => false,
+    }
+}
+
 /// A line that is only a number: the label of the next line. A number with four digits, such as
-/// "1984", is a name.
+/// "1984", is a name. "Capítulo II" and the Arabic "al-Faṣl al-awwal" are such lines too.
 priv fn only_number(t: str) -> bool {
     let w = words(t)
-    (w.len() == 1 && w[0].len() <= 3 && is_digits(w[0])) || (w.len() == 2 && chapter_word(w[0]) && is_number(w[1]))
+    (w.len() == 1 && w[0].len() <= 3 && is_digits(w[0])) ||
+        (w.len() == 2 && (chapter_word(w[0]) || heading_word(w[0])) && is_number(w[1])) ||
+        (w.len() == 4 && w[0] == "al" && (w[1] == "fasl" || w[1] == "faṣl" || w[1] == "bab") && w[2] == "al")
 }
 
 priv fn has_word(s: str) -> bool {
@@ -157,7 +167,8 @@ priv fn volume_word(w: str) -> bool {
     w == "v" || w == "vol" || w == "volume" || w == "bd" || w == "band" || w == "t" || w == "tome" || w == "pt" ||
         w == "kn" || w == "teil" || w == "tomo" || w == "cz" || w == "deel" || w == "del" ||
         w == "semester" || w == "semestr" || w == "ḥeleḳ" || w == "helek" ||
-        w == "reel" || w == "disc" || w == "tape" || w == "cassette" || w == "cd" || w == "satsu"
+        w == "reel" || w == "disc" || w == "tape" || w == "cassette" || w == "cd" || w == "satsu" ||
+        w == "juz" || w == "mujallad"
 }
 
 /// "[2]" or "[2.]" at the start: the way a catalogue numbers the volumes of a set.
@@ -212,11 +223,18 @@ priv fn volume_line(line: str, all: [str]) -> bool {
     let first: u64 = 0
     while first < all.len() && is_digits(all[first]) { first += 1 }
     if first >= all.len() { return false }
+    // Arabic "al-juzʼ 2" and "al-mujallad 2".
+    if all[first] == "al" && first + 1 < all.len() && (all[first + 1] == "juz" || all[first + 1] == "mujallad") { first += 1 }
     let w = all[first].clone()
     // These short words are only used for volumes, thus they need no number.
     if w == "bd" || w == "vol" || w == "tomo" { return true }
-    // Japanese: "dai 2-satsu" and "dai 2-kan" are volumes.
-    if w == "dai" { return first + 2 < all.len() && is_digits(all[first + 1]) && (all[first + 2] == "satsu" || all[first + 2] == "kan" || all[first + 2] == "hen") }
+    // Japanese: "dai 2-satsu", "dai 2-kan" and a range such as "dai 1-9-kan" are volumes.
+    if w == "dai" {
+        if first + 2 >= all.len() || !is_digits(all[first + 1]) { return false }
+        let at: u64 = first + 2
+        if is_digits(all[at]) && at + 1 < all.len() { at += 1 }
+        return all[at] == "satsu" || all[at] == "kan" || all[at] == "hen"
+    }
     // Korean "che 1-kwŏn" or "che 1-jip", and Chinese "di 1 juan" or "di 1 ce".
     if w == "che" || w == "di" {
         if first + 2 >= all.len() || !is_digits(all[first + 1]) { return false }
@@ -475,6 +493,122 @@ priv fn real_chapter(line: str) -> bool {
         (w.len() > 1 && w[0] == "the" && (w[1] == "history" || w[1] == "origins")))
 }
 
+// Sets of volumes, music and kits in place of chapters, and lines that are never a chapter
+// (docs/rules.md). Each is one pass over the lines.
+
+/// "Works" and "writings" are also common words ("How it works"), thus they count only alone,
+/// before "of", or after a word such as "collected".
+priv fn works_of(w: [str], i: u64) -> bool {
+    if w[i] != "works" && w[i] != "writings" { return false }
+    if w.len() == 1 || (i + 1 < w.len() && w[i + 1] == "of") { return true }
+    i > 0 && (w[i - 1] == "collected" || w[i - 1] == "complete" || w[i - 1] == "selected" || w[i - 1] == "the" ||
+        w[i - 1] == "dramatic" || w[i - 1] == "poetical" || w[i - 1] == "prose")
+}
+
+/// A word of a title that says "this is the whole work of a writer, in volumes".
+priv fn collected_word(w: str) -> bool {
+    match w {
+        "werke" | "schriften" | "gesammelte" | "samtliche" | "sammtliche" | "oeuvres" |
+        "œuvres" | "obras" | "opere" | "dela" | "djela" | "djelo" | "dziela" | "tvory" | "sochinenii" |
+        "sochineniia" | "sochineniya" | "vaerker" | "værker" | "verker" | "samlede" | "samlade" | "zenshu" |
+        "chonjip" | "chosakushu" | "wenji" | "quanji" => true,
+        _ => false,
+    }
+}
+
+priv fn collected_title(title: str) -> bool {
+    if title.contains("全集") || title.contains("著作集") || title.contains("選集") || title.contains("文集") { return true }
+    let found = false
+    let all = words(title)
+    for i in 0..all.len() {
+        // A book about a writer, or a choice of essays, can be one volume with its chapters.
+        if all[i] == "introduction" || all[i] == "essential" { return false }
+        if collected_word(all[i]) || works_of(all.view_of(), i) { found = true }
+    }
+    found
+}
+
+/// The first letters of the two ends of an alphabet range ("Abel-Carter", "I. Adair-Curtis",
+/// "Sterne (continued)-Swinburne"), or an empty list. "Win-Win" and "Nan-Nan-Bea" are not one.
+priv fn letter_range(name: str) -> Vec<u8> {
+    let at: u64 = name.find("-") ?? name.len()
+    if at == 0 || at + 1 >= name.len() { return [] }
+    let left: Vec<str> = []
+    let head: str = name[0..at].clone()
+    for w in head.split(" ") {
+        if w.len() == 0 || w.starts_with("(") || w.ends_with(")") { continue }
+        // The number of the volume before the range.
+        if left.len() == 0 && w.ends_with(".") && (only_number(w) || is_roman(key(w))) { continue }
+        left.push(w.clone())
+    }
+    if left.len() == 0 || left.len() > 3 { return [] }
+    for w in left { if !capital(first_sign(w)) { return [] } }
+    let rest: str = name[at + 1..name.len()].clone()
+    let right = ""
+    for w in rest.split(" ") { right = w.clone(); break }
+    if !capital(first_sign(right)) || right.contains("-") { return [] }
+    let a: [u8] = key(left[left.len() - 1])
+    let b: [u8] = key(right)
+    if a.len() == 0 || b.len() == 0 || key(left[left.len() - 1]) == key(right) { return [] }
+    [a[0], b[0]]
+}
+
+priv fn tune_word(w: str) -> bool {
+    match w {
+        "pavan" | "pavane" | "pavana" | "galliard" | "coranto" | "courante" | "allemande" | "sarabande" |
+        "minuet" | "menuet" | "waltz" | "gigue" | "prelude" | "fugue" | "mazurka" | "polonaise" | "nocturne" |
+        "etude" | "sonata" | "sonatina" | "fantasia" | "volte" | "gavotte" | "bourree" | "rondo" | "scherzo" |
+        "toccata" => true,
+        _ => false,
+    }
+}
+
+/// The name of a piece of music: a dance or a form at its start or end, in a short name or
+/// with its key or number. A chapter about a piece says more words. `k` is the key of the name.
+priv fn tune_line(k: str) -> bool {
+    let count = 0u64
+    let first = false
+    let last = false
+    let keyed = false
+    for w in k.split(" ") {
+        count += 1
+        last = tune_word(w)
+        if count == 1 { first = last }
+        if w == "major" || w == "minor" || w == "op" || w == "bwv" { keyed = true }
+    }
+    (first || last) && (count <= 3 || keyed)
+}
+
+/// A part of a teaching kit: a workbook, masters to copy, a book of answers.
+priv fn kit_line(k: str) -> bool {
+    k == "workbook" || k.ends_with(" workbook") || k.contains("workbook answer") || k.contains("answer key") ||
+        k.contains("blackline") || k.contains("reteach") || k.contains("transparencies") ||
+        k.contains("lesson planner") || k.contains("resource book")
+}
+
+/// "by Ana Vell" on its own line: the writer of the line before. "by" with a capital is only
+/// taken as such when the list has two of these, because a title can start with "By".
+priv fn by_line(name: str) -> bool {
+    (name.starts_with("by ") || name.starts_with("By ")) && can_be_person(name[3..name.len()].clone())
+}
+
+/// "Ana Vell ... [et al.]" on its own line: the writers of the line before.
+priv fn writers_line(name: str) -> bool {
+    (name.ends_with("[et al.]") || name.ends_with("[et al]")) && !name.contains(" / ") && !name.contains(":") &&
+        words(name).len() <= 9
+}
+
+/// A title that was torn after its first word leaves "The" or "A" alone. In a list of letters
+/// "A" is a chapter, thus the lines beside it are examined.
+priv fn lone_article(lines: [str], i: u64) -> bool {
+    let c = cut(lines[i])
+    if c.label.len() > 0 { return false }
+    if c.name == "The" { return true }
+    if c.name != "A" && c.name != "An" { return false }
+    if i > 0 && cut(lines[i - 1]).name.len() < 2 { return false }
+    i + 1 >= lines.len() || cut(lines[i + 1]).name.len() >= 2
+}
+
 priv fn refused(why: str) -> Judged { Judged { why: why.clone(), lines: [], marks: "" } }
 
 /// The list rule: is this a list of chapters? `pages` is 0 when not known.
@@ -548,7 +682,35 @@ pub fn judge_book(title: str, entries: [Entry], pages: u64, writer: str) -> Judg
         at += 1
     }
 
+    // Lines that are never a chapter are saved and not shown.
+    let with_by = 0u64
+    for i in 0..lines.len() {
+        if kinds[i] == 0 && lines[i].starts_with("By ") && by_line(lines[i]) { with_by += 1 }
+    }
+    for i in 0..lines.len() {
+        if kinds[i] != 0 { continue }
+        // Most lines are none of these, thus they are not cut again.
+        let line: str = lines[i].clone()
+        let may = line.starts_with("by ") || line.starts_with("By ") || line.contains("[et al")
+        let short = line.len() <= 4
+        if !may && !short { continue }
+        let c = cut(line)
+        let writer_only = may && c.label.len() == 0 && (writers_line(c.name) ||
+            (by_line(c.name) && (c.name.starts_with("by ") || with_by >= 2)))
+        if writer_only || (short && lone_article(lines.view_of(), i)) { kinds[i] = 2; taken += 1 }
+    }
+
     let marks = ""
+    // Numbered from 1, ranges of numbers, ranges of letters, tunes and kit parts.
+    let numbered: u64 = 0
+    let from_one = true
+    let ranges: u64 = 0
+    let tunes: u64 = 0
+    let kit: u64 = 0
+    let spans: u64 = 0
+    let in_order: u64 = 0
+    let last_end: u8 = 0
+    let first_start: u8 = 0
     let chapters: u64 = 0
     let with_words: u64 = 0
     let printed: u64 = 0
@@ -565,11 +727,23 @@ pub fn judge_book(title: str, entries: [Entry], pages: u64, writer: str) -> Judg
         printed += 1
         let all = words(lines[i])
         if volume_line(lines[i], all.view_of()) { volumes += 1 }
+        let c = cut(lines[i])
+        if c.label.len() > 0 && is_digits(c.label) {
+            numbered += 1
+            if numbered <= 3 && c.label != "$numbered" { from_one = false }
+        }
+        if c.label.len() == 0 && number_range(lines[i]) { ranges += 1 }
         if no_name_line(lines[i]) { marks.push("x"); continue }
         if kind == 1 && other_chapters { marks.push("p"); continue }
         marks.push("c")
         chapters += 1
-        let c = cut(lines[i])
+        let span = letter_range(c.name)
+        if span.len() == 2 {
+            if spans > 0 && span[0] >= last_end && span[0] <= span[1] { in_order += 1 }
+            if spans == 0 { first_start = span[0] }
+            spans += 1
+            last_end = span[1]
+        }
         if has_word(c.name) { with_words += 1 }
         if writers.contains(name_key(c.name)) { by_writers += 1 }
         if c.name.contains(" / ") {
@@ -580,13 +754,27 @@ pub fn judge_book(title: str, entries: [Entry], pages: u64, writer: str) -> Judg
             for w in head { if !general_word(w) { only = false } }
             if only { general += 1 }
         }
-        let _ = names.insert(key(c.name))
+        let k = key(c.name)
+        if tune_line(k) { tunes += 1 }
+        if kit_line(k) { kit += 1 }
+        let _ = names.insert(move k)
     }
 
     if volumes > 0 && volumes * 2 >= printed { return refused("volume numbers in place of chapters") }
     if between.what == 2 { return refused("writers' names between the chapters") }
     if chapters < 5 { return refused("too few chapter lines") }
     if chapters > 200 { return refused("too many chapter lines") }
+    let in_turn = printed >= 5 && from_one && numbered * 10 >= printed * 8
+    if in_turn && ranges > 0 { return refused("volume numbers in place of chapters") }
+    if spans >= 4 && spans * 2 >= chapters && in_order * 4 >= (spans - 1) * 3 &&
+        last_end >= first_start + 3 {
+        return refused("letter ranges of volumes in place of chapters")
+    }
+    if tunes * 2 >= chapters { return refused("tunes in place of chapters") }
+    if kit * 5 >= chapters * 2 { return refused("parts of a teaching kit in place of chapters") }
+    if in_turn && collected_title(title) { return refused("volumes of collected works in place of chapters") }
+    // A catalogue record of a set often has the count of its volumes where the pages belong.
+    if in_turn && pages > 0 && pages <= chapters + 2 { return refused("too few pages for each name") }
     if by_writers * 2 >= chapters { return refused("writer names in place of names") }
     if slashed * 2 >= chapters && general * 2 >= slashed && general > 0 { return refused("volumes of collected works in place of chapters") }
     if names.len() < 5 { return refused("fewer than 5 different names") }

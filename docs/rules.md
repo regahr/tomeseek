@@ -26,13 +26,13 @@ The list rule decides if a catalogue entry is a list of chapters. The tool appli
 
 1. Join the label and the title of each entry. Remove spaces and dots at the end. Remove a page number at the end only after three or more dots or spaces. Remove a last `--`.
 2. Split an entry at `--` when it holds more than one name. A part that is only the name of a writer of the record is removed. When the title of an entry is a writer of the record and the label has words, the label is the name.
-3. A line that has only a number is the label of the next line.
+3. A line that has only a number is the label of the next line. "Chapter 2", "Capítulo II", "Chapitre", "Capitolo", "Kapitel", "Hoofdstuk", "Rozdział", "Cap", "Module" with a number, and the Arabic "al-faṣl al-..." or "al-bāb al-..." count as such a line.
 4. Give each line a mark:
    - `p` (part): the line starts with "Part", "Section", "Book" or "Volume", then a number. Only when the list also has chapter lines.
    - `x` (front or back matter): the line is a word such as "Preface", "Index", "Bibliography" or "Glossary", or "Appendix" with a letter or number. These lines are saved but not shown and not counted.
    - `c` (chapter): every other line.
 5. A line that is a catalogue code ("880-04") or says only "vol. I" gets the mark `x`.
-6. Names between the chapters (below) are taken out.
+6. Names between the chapters (below) are taken out. Then the lines that are never a chapter (below).
 7. The list is accepted only when all these are true:
    - It has 5 to 200 chapter lines, and at least 5 different names.
    - At least 4 of every 5 chapter names have two letters in a row.
@@ -41,7 +41,8 @@ The list rule decides if a catalogue entry is a list of chapters. The tool appli
      - a range of numbers at the start, with a dot after it, where the end is higher than the start: "15-16. ...". A range of years is not one, and "1-1" is not one;
      - "Bd", "Vol" or "Tomo" (also after numbers, such as "1.-2. Bd.");
      - a word such as "Volume", "Band", "Semester", "Semestr", "Helek" or "Ḥeleḳ", and then a number;
-     - Japanese "dai 2 satsu", "dai 2 kan" or "dai 2 hen", and "satsu 2";
+     - Japanese "dai 2 satsu", "dai 2 kan" or "dai 2 hen", also a range such as "dai 1-9-kan", and "satsu 2";
+     - Arabic "al-juzʼ 2" and "al-mujallad 2" ("juz" and "mujallad" with a number);
      - "Reel", "Disc", "Tape", "Cassette" or "CD", and then a number;
      - Korean "che 1 kwŏn" or "che 1 jip", and Chinese "di 1 juan" or "di 1 ce";
      - a line that starts with "d. ";
@@ -63,6 +64,27 @@ Some records put the writer of each chapter on the next line.
 - The names are taken out when there is a "by" line, or two sure signs (an initial, "A B and C D", a writer of the record), or names and titles take turns through the list and the titles read as sentences. The lines are saved with the mark `x`.
 - Without such proof, the list is refused when at least 4 lines and one line in three can be names and at least half of the other lines have a word with a small letter.
 
+### Lines that are never a chapter
+
+These lines are saved with the mark `x` and not shown:
+
+- "by" and a name on its own line. With a capital "By", only when the list has two such lines, because a title can start with "By".
+- A line that ends with "[et al.]" and has no " / " and no ":" (the writers of the line before).
+- A line that is only "The" (a torn title). "A" and "An" too, except between single letters.
+
+### Sets, music and kits
+
+"Numbered from 1" below means: 8 of 10 lines or more have a number, and the first three are 1, 2 and 3.
+
+A list is refused when one of these is true:
+
+- It is numbered from 1 and one line covers more than one number, such as "5-6. ...".
+- 4 lines or more, and half of the chapter names, are alphabet ranges such as "Abel-Carter", one range follows the other, and together they run over at least 4 letters.
+- Half of the names are names of pieces of music ("Pavan", "Galliard in F", "Sonata no. 2 in D minor"). A name of more than 3 words counts only with "major", "minor", "op" or "bwv".
+- 2 of 5 names are parts of a teaching kit: "... workbook", "answer key", "blackline", "reteach", "transparencies", "lesson planner", "resource book".
+- It is numbered from 1 and the title or subtitle says it is the whole work of a writer, in volumes: words such as "Werke", "oeuvres", "obras", "dela", "zenshū" or 全集. "Works" and "writings" count only alone, before "of", or after "collected", "complete", "selected", "the", "dramatic", "poetical" or "prose". Not when the title says "introduction" or "essential".
+- It is numbered from 1 and the book has no more pages than the list has lines, plus 2. The catalogue then has the count of volumes in place of the pages.
+
 ### Songbooks
 
 A list is refused when the title or subtitle says "songbook", "song book" or "songster", and nothing shows real chapters. A title with "study", "history", "guide", "teaching", "how", "biography", "story" or "research" is not refused. A numbered line with 4 words or more, or a line that starts with "History", "Teaching", "Chapter" or "Origins", shows real chapters.
@@ -75,14 +97,18 @@ These are the reason texts that the load writes, word for word:
 |---|---|
 | `too many chapter lines` | More than 2,000 entries, or more than 200 chapter lines. |
 | `page numbers in place of names` | Half or more of the entries have a page number as the title and words in the label. |
-| `volume numbers in place of chapters` | Half or more of the lines, not counting front and back matter, are volume lines. |
+| `volume numbers in place of chapters` | Half or more of the lines, not counting front and back matter, are volume lines. Or the list is numbered from 1 and has a range of numbers. |
+| `letter ranges of volumes in place of chapters` | See "Sets, music and kits". |
+| `tunes in place of chapters` | See "Sets, music and kits". |
+| `parts of a teaching kit in place of chapters` | See "Sets, music and kits". |
+| `too few pages for each name` | See "Sets, music and kits". |
 | `too few chapter lines` | Fewer than 5 chapter lines. |
 | `fewer than 5 different names` | Fewer than 5 different chapter names. |
 | `lines without words` | Fewer than 4 of 5 chapter names have two letters in a row. |
 | `writers' names between the chapters` | Lines that look like names of persons stand between the titles, and the tool is not sure which lines are chapters. |
 | `a songbook: song names in place of chapters` | See "Songbooks". |
 | `writer names in place of names` | Half or more of the chapter names are the names of the record's writers. |
-| `volumes of collected works in place of chapters` | Lines of the form "title / name" whose titles say only the kind of writing, such as "Essays". |
+| `volumes of collected works in place of chapters` | Lines of the form "title / name" whose titles say only the kind of writing, such as "Essays". Or numbered volumes of a writer's whole work. |
 | `most names are repeats` | Less than half of the chapter names are different. |
 | `too many pages for each name` | The pages of the book are more than 90 times the number of chapter lines. |
 

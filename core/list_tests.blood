@@ -413,3 +413,88 @@ test "songbook: a songbook with tune names is refused, a book about songs stays"
     for n in ["1", "2", "3", "4", "5"] { numbered.push(ent(n, "How a class can sing part $n together")) }
     assert judge_book("The river songbook", numbered, 0, "").why == ""
 }
+
+fn in_turn(titles: [str]) -> Vec<Entry> {
+    let v: Vec<Entry> = []
+    let n = 1u64
+    for t in titles {
+        v.push(ch("$n. $t"))
+        n += 1
+    }
+    v
+}
+
+fn said(title: str, entries: Vec<Entry>, pages: u64) -> str {
+    judge_book(title, entries, pages, "").why.clone()
+}
+
+test "sets: Japanese ranges of volumes and juz lines are volumes" {
+    assert verdict(["dai 1-9-kan. Maps", "dai 10-19-kan. Rolls", "dai 20-kan. Songs", "dai 22-25-kan. Tales", "dai 26-kan. Notes"]) == "volume numbers in place of chapters"
+    assert verdict(["al-juzʼ 1", "Of the water", "al-juzʼ 2", "Of the fields", "al-mujallad 3", "Of the roads"]) == "volume numbers in place of chapters"
+}
+
+test "sets: alphabet ranges are the volumes of a reference work" {
+    assert said("Great lexicon", in_turn(["Abel-Carter", "Carver-Ellis", "Elm-Hart", "Hay-Moss", "Mott-Reed", "Rees-Zorn"]), 0) == "letter ranges of volumes in place of chapters"
+    assert said("The list", plain(["I. Adair-Curtis", "II. Dale-Jones", "III. Jory-Pollard", "IV. Pope-Sands", "V. Shaw-Stone"]), 0) == "letter ranges of volumes in place of chapters"
+    assert said("Pip", plain(["Nan-Nan-Bea goes out", "Nan-Nan-Bea has tea", "Nan-Nan-Bea sees snow", "Nan-Nan-Bea runs", "Nan-Nan-Bea sleeps"]), 0) == ""
+    assert said("Micro", in_turn(["A Half-hour of ponds", "A Half-hour of moss", "A Half-hour of sand", "A Half-hour of hay", "A Half-hour of salt"]), 0) == ""
+    assert said("Law", plain(["Give-Give and rules", "Lose-Lose and rules", "Win-Win and rules", "North-South trade", "East-West talks"]), 0) == ""
+}
+
+test "sets: numbered volumes of collected works are refused" {
+    let why = "volumes of collected works in place of chapters"
+    assert said("Samlede vaerker", in_turn(["The sea", "The farm", "The town", "The road", "The mill"]), 0) == why
+    assert said("Orlo 著作集", in_turn(["The sea", "The farm", "The town", "The road", "The mill"]), 0) == why
+    assert said("Orchard Street : how it works", in_turn(["The sea", "The farm", "The town", "The road", "The mill"]), 0) == ""
+    assert said("The works of Orlo", in_turn(["The sea", "The farm", "The town", "The road", "The mill"]), 0) == why
+    assert said("Essential writings", in_turn(["The sea", "The farm", "The town", "The road", "The mill"]), 0) == ""
+    assert said("The orchard works", plain(["The sea", "The farm", "The town", "The road", "The mill"]), 0) == ""
+    assert said("A quiet life", in_turn(["The sea", "The farm", "The town", "The road", "The mill"]), 240) == ""
+}
+
+test "sets: a numbered list with a line for two volumes is refused" {
+    let v = in_turn(["Youth", "Study", "Work", "War"])
+    v.push(ch("5-6. The long fight"))
+    assert said("My life", v, 0) == "volume numbers in place of chapters"
+    assert said("My life", plain(["Youth", "Study", "Work", "War", "5-6. The long fight"]), 0) == ""
+}
+
+test "sets: numbered lines with about one page each or less are refused" {
+    let why = "too few pages for each name"
+    assert said("Master of the board", in_turn(["One move", "Two", "The king", "The gate", "A trap", "The end"]), 8) == why
+    assert said("Master of the board", in_turn(["One move", "Two", "The king", "The gate", "A trap", "The end"]), 9) == ""
+    assert said("Poems", plain(["One move", "Two", "The king", "The gate", "A trap", "The end"]), 8) == ""
+}
+
+test "tunes: a list of dance and piece names is refused, a book about them stays" {
+    let why = "tunes in place of chapters"
+    assert said("Byways", plain(["Lullaby", "Pavan", "Galliard in F", "Coranto", "A ground", "Sonata no. 2 in D minor, op. 14"]), 0) == why
+    assert said("The shop", plain(["Circular saw", "Jig saw", "Jig saw blades", "March 9, 1788: Bob", "March 10, 1788: Ann"]), 0) == ""
+    assert said("Poems", plain(["Fugue #1. Strip search", "Fugue #2. The long gaze", "Fugue #3. The old dock", "Fugue #4. I want to be", "Fugue #5. The blob"]), 0) == ""
+    assert said("A life in music", plain(["The early years", "Vienna", "The sonata", "Fame", "The last waltz"]), 0) == ""
+}
+
+test "kits: the parts of a teaching kit are refused" {
+    let why = "parts of a teaching kit in place of chapters"
+    assert said("Sums", plain(["Practice workbook", "Reteach workbook", "Blackline masters", "Teacher's lesson planners", "Read aloud", "Answer key"]), 0) == why
+    assert said("Sheets", plain(["Workbook fundamentals", "Create the workbook file", "Working with worksheets", "Entering data", "Charts"]), 0) == ""
+}
+
+test "lines: a lone article and a writer line are not shown" {
+    let j = judge(plain(["The", "story of the ferry", "A", "new view of the mill", "Ola-Marr-Quist ... [et al.]", "The well", "by Ana Vell", "The road", "The gate"]), 0, "")
+    assert j.why == ""
+    assert lines_of(j) == "story of the ferry|new view of the mill|The well|The road|The gate"
+}
+
+test "lines: letters as chapters and titles that start with By stay" {
+    let j = judge(plain(["A", "B", "C", "D", "E", "Fields of rye"]), 0, "")
+    assert lines_of(j) != "B|C|D|E|Fields of rye"
+    let k = judge(plain(["By Bread Alone", "by the river", "The well / Ana Vell ... [et al.]", "The road", "The gate", "The mill"]), 0, "")
+    assert lines_of(k) == "By Bread Alone|by the river|The well / Ana Vell ... [et al.]|The road|The gate|The mill"
+}
+
+test "lines: a heading with only a number in another language is a label" {
+    let j = judge(plain(["Capítulo I", "The ferry", "Chapitre II", "The mill", "al-Faṣl al-thānī", "The well", "Module 4", "The road", "Kapitel 5", "The gate"]), 0, "")
+    assert j.why == ""
+    assert shown(j.lines) == "Capítulo I\tThe ferry|Chapitre II\tThe mill|al-Faṣl al-thānī\tThe well|Module 4\tThe road|Kapitel 5\tThe gate"
+}
