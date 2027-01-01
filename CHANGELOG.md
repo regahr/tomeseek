@@ -2,15 +2,17 @@
 
 Each work session that changes the tool gets its own version, its own tag and its own entry here. Before 1.0, any version can break things.
 
-## Unreleased
+## 0.5.0 (2027-01-01)
 
-Fewer wrong chapter lists. Load the pack again after this update.
+More kinds of wrong lists are refused. Load the pack again after this update.
 
 - A set of books, shown as one list of chapters, is now refused: numbered volumes of a writer's whole work, alphabet ranges of a reference work, Japanese and Arabic volume numbers, and lists where one line covers two volumes.
 - A numbered list is refused when the catalogue has about as many pages as lines. That number is then the count of volumes.
 - Lists of music pieces and lists of the parts of a teaching kit are refused.
 - A writer's name after "by", a line of writers ending in "et al." and a lone "The" or "A" are no longer shown.
 - "Capítulo 2", "Chapitre II" and the like are shown as the number of the next chapter, not as a chapter of their own.
+- About 2,900 lists are refused that 0.4.0 accepted. Of 60 of them, up to 5 were good lists.
+- Quality check: 12 of 200 new random lists are wrong, and 2 more are doubtful. Version 0.4.0 had 10 wrong in another 200, so this check shows no gain. The kinds that are left are rare, or look the same as good lists.
 
 ## 0.4.0 (2026-12-31)
 

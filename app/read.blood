@@ -2,7 +2,7 @@ namespace tomeseek
 
 // `tomeseek read <address>`: open one page and print its list of chapters.
 
-priv const AGENT: str = "tomeseek/0.4.0"
+priv const AGENT: str = "tomeseek/0.5.0"
 
 priv struct ReadArgs {
     address: str = ""
